@@ -1,0 +1,12 @@
+/out/
+__pycache__/
+*.apk
+*.aar
+*.jar
+*.onnx
+*.safetensors
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key

@@ -1,0 +1,80 @@
+name: CI / Release
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      draft_id:
+        description: 'ID do rascunho com o APK assinado localmente'
+        required: true
+        type: string
+      apk_sha256:
+        description: 'SHA-256 do APK aprovado'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Android, ponte e kit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17.0.19+10'
+      - name: Dependências verificadas
+        run: |
+          python3 -m pip install --only-binary=:all: -r bridge/requirements.txt
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/d8" || ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          fi
+          bash android/build.sh fetch
+      - name: Testes, manifesto e kit do agente
+        run: bash tools/check.sh
+      - name: APK sem chave de assinatura
+        run: bash android/build.sh build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-build
+          path: |
+            dist/*-sources.zip
+            android/out/history-unsigned.apk
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  release:
+    name: Publicar versão assinada
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'TchelloSimis/HermesManager'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    concurrency: publish-stable
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-build
+          path: .
+      - name: Confirmar APK, certificado, tag e arquivos antes de publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ inputs.draft_id }}
+          APK_SHA256: ${{ inputs.apk_sha256 }}
+        run: python3 -B tools/publish.py

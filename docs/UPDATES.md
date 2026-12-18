@@ -20,3 +20,11 @@ O app faz `GET https://api.github.com/repos/{owner}/{repo}/releases/latest` sem 
 Publique a versão estável como **Latest**. O app consulta apenas a publicação apontada por esse endpoint, não procura a maior tag em todo o histórico. Exige `draft: false`, `prerelease: false` e `tag_name` no formato `v1.2.3` ou `1.2.3`, sem zeros à esquerda, sufixos ou metadados. Compara os três números em ordem; `2.10.0` supera `2.9.9`, e a final `1.1.0` supera a instalada `1.1.0-rc1`. Metadados `+build` da instalada não dão precedência. Versão igual ou anterior não gera convite. Uma versão instalada não reconhecida impede a consulta. A página é montada como `https://github.com/{owner}/{repo}/releases/tag/{tag}`; a resposta não controla o domínio, o caminho-base nem fornece links de download ao app.
 
 Referências do GitHub: [última publicação](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) e [limites da API REST](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
+
+## Ponte do computador
+
+A consulta autenticada de estado do Gateway informa `bridge_version`. Uma resposta de estado válida das versões anteriores a 1.2 não tem esse campo. O app reconhece esse formato antigo e compara as versões identificadas com a da ponte que acompanha o APK. O aviso fica na aba Gateway e desaparece após a próxima consulta bem-sucedida com uma ponte atual. Uma falha de conexão não é indício de versão antiga.
+
+Para detectar uma versão de ponte posterior ao próprio APK, o app reaproveita a verificação em Ajustes. A descrição da release estável precisa de uma única linha `Bridge: X.Y.Z`. Só vale uma versão numérica válida, no máximo igual à da release, do mesmo repositório e com consulta válida nas últimas 24 horas. Nenhuma URL ou instrução da descrição é executada. A versão do APK sozinha não indica atualização da ponte. Não há consulta externa adicional ao abrir Gateway.
+
+Peça a atualização ao Hermes que roda no computador, com o kit verificado. Preserve as chaves, o banco e a identidade da instalação. Não use a instalação inicial por cima da antiga nem refaça o vínculo. O agente deve identificar o método original de instalação e explicar a troca e a reversão antes de interromper a ponte. Reiniciar o Gateway não atualiza a ponte.

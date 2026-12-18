@@ -290,6 +290,9 @@ class Kit:
         need(result['collection'] in ('atual','pendente','atrasada','parcial','aguardando_sincronizacao',
              'aguardando_vinculo') and all(type(result[k]) is bool for k in ('paired','synced','plan_sample','tls')), 'resposta_invalida')
         status = {k:result[k] for k in ('provider','titles','paired','synced','plan_sample','tls','collection')}
+        if 'five_hour_sample' in result:
+            need(type(result['five_hour_sample']) is bool, 'resposta_invalida')
+            status['five_hour_sample'] = result['five_hour_sample']
         status.update(service=False, enabled=False)
         if data.get('unit'):
             self.check_unit(data)

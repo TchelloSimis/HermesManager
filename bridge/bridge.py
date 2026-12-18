@@ -119,7 +119,7 @@ def activate(c,stamp):
     if type(stamp) is not int or stamp<=0:raise ValueError('marco inválido')
 
     tables={r[0] for r in c.execute("select name from sqlite_master where type='table'")}
-    for table in ('samples history last archive counters coverage details archive_cursor archive_ready ledger '
+    for table in ('samples five_hour history last archive counters coverage details archive_cursor archive_ready ledger '
                   'family labels checkpoint reconciliation claude_rows claude_gaps').split():
         if table in tables:c.execute('delete from '+table)
     c.execute("delete from sqlite_sequence where name='details'")
@@ -249,23 +249,42 @@ START=re.compile(r'v2-start(?:-([1-9][0-9]{0,17})-([1-9][0-9]{0,17})-([a-f0-9]{3
 PART=re.compile(r'ledger-([a-f0-9]{32})-([1-9][0-9]{0,17})')
 
 
+BRIDGE_VERSION='1.2.0'
+PAGE_BYTES=10000000
+
+
 def freeze(c,meta,rows):
     # Same public projections as telemetry.image, but do not write the
     # transfer into the collector DB. Retain only immutable wire bytes.
-    queries=dict(telemetry.QUERIES,labels=telemetry.V2_LABELS,details=telemetry.V2_DETAILS)
-    queries['archive']=queries['archive'].replace('select x.t,','select min(x.t),').replace('group by 1,2,3','group by x.t/3600,2,3')
+    queries=telemetry.v2_queries(include_rowid=True)
     sizes=[c.execute('select count(*) from ('+q+')').fetchone()[0] for q in queries.values()]
     total=sum(sizes)
     image=secrets.token_hex(16)
-    info=dict(meta,image=image,total=total,sizes=sizes,coverage_summary=telemetry.summary(c),
-              pace2=json.loads(c.execute("select v from pace_meta where k='pace2'").fetchone()[0]))
+    pace2=json.loads(c.execute("select v from pace_meta where k='pace2'").fetchone()[0])
+    info=dict(meta,image=image,total=total,sizes=sizes,coverage_summary=telemetry.summary(c),pace2=pace2)
+    short=telemetry.five_extension(c,pace2.get('provider'),meta['epoch'],meta['collected'])
+    provider=pace2.get('provider')
+    weekly=estimates.shares(c,provider,meta['epoch'],meta['collected'],False) if provider=='codex' and sizes[0] and sizes[4] else {}
+    recent=estimates.shares(c,provider,meta['epoch'],meta['collected'],True) if short else {}
+    # Use the same ordered stream, even for same-time rows. Strip the
+    # local database key before serializing the public 17-column rows.
     streams=[(key,c.execute(sql)) for key,sql in queries.items()]
     pages={}; size=0
     def emit(pos,end,body):
         nonlocal size
-        page=dict(info,offset=pos,more=end<total,next=f'ledger-{image}-{end}' if end<total else '',**body)
+        ledger=[]; points=[]
+        for row in body['ledger']:
+            key=row[-1]
+            eligible=row[6]=='assinatura'
+            value=weekly.get(key) if provider=='codex' else row[16]
+            ledger.append((*row[:16],value if eligible else None,*row[17:-1]))
+            points.append(recent.get(key) if eligible else None)
+        page=dict(info,offset=pos,more=end<total,next=f'ledger-{image}-{end}' if end<total else '',
+                  **telemetry.v2_body(dict(body,ledger=ledger)))
+        if recent:page['short_pp']=points
+        if pos==0:page.update(short)
         encoded=json.dumps(page,separators=(',',':'),allow_nan=False,ensure_ascii=False).encode()
-        if len(encoded)>10000000:
+        if len(encoded)>PAGE_BYTES:
             if end-pos<=1:raise ValueError('página grande')
             mid=(pos+end)//2;remaining=mid-pos;left={};right={}
             for key,values in body.items():
@@ -409,6 +428,7 @@ def api(req,*,compressed=False):
             if not admin or not valid_job:raise PermissionError
             restart(job,stamp=req['stamp'])
         result=status(job,verified=valid_job)
+        result['bridge_version']=BRIDGE_VERSION
         result['enabled']=ENABLE and result['service']=='active'
     return result
 

@@ -1,4 +1,4 @@
-# Plano semanal e atividade do Hermes
+# Plano de 5 horas, semana e atividade do Hermes
 
 Escolha **um** modo no `setup` de `manager.py`:
 
@@ -12,7 +12,7 @@ Não é necessário instalar um observador nem autorizar acesso à conta. A pont
 
 ## Quando os dados aparecem
 
-Inicie `serve`, vincule o aparelho e faça a primeira sincronização como proprietário. Ela cria o marco e retorna uma imagem vazia. A partir **do segundo seguinte**, a ponte aceita leituras. Faça nova atividade no Hermes. Aguarde a coleta local (normalmente a cada cinco minutos) e sincronize outra vez. Uma leitura posterior à última coleta fica para a próxima imagem; não altera a data da coleta. Se necessário, use `manager.py --state "$ESTADO" doctor`.
+Inicie `serve`, vincule o aparelho e faça a primeira sincronização como proprietário. Ela cria o marco e retorna uma imagem vazia. A partir **do segundo seguinte**, a ponte aceita leituras. Faça nova atividade no Hermes. Aguarde a coleta local (normalmente a cada cinco minutos) e sincronize outra vez. Uma leitura posterior à última coleta fica para a próxima imagem; não altera a data da coleta. Se necessário, use `manager.py --state "$ESTADO" doctor`: as idades de **semana** e **5 h** aparecem separadas. Em `report`, `plan_sample` indica a presença de uma leitura semanal e `five_hour_sample` indica uma leitura da janela curta ainda não renovada. Não são garantias de atualização recente nem de entrega ao celular.
 
 Nos exemplos, execute da raiz do projeto, com `ESTADO` apontando para o mesmo diretório privado absoluto usado no `setup`. Use o Python do ambiente da ponte. Não execute como administrador.
 
@@ -25,11 +25,17 @@ python3 -IB bridge/plan.py --state "$ESTADO" --provider codex --source manual --
 python3 -IB bridge/plan.py --state "$ESTADO" --provider anthropic --source manual --used 12.5 --reset "$RESET"
 ```
 
-Não informe saldo restante, custo de API nem a janela de cinco horas. A renovação deve estar no futuro, no máximo sete dias à frente. A data da observação é a hora local de recebimento, não uma data fornecida pelo usuário. Em caso de duas leituras no mesmo segundo, vale a última.
+O padrão é semanal (`--window 7d`): a renovação deve estar no futuro, no máximo sete dias à frente. Para registrar a **franquia de 5 horas**, use o percentual e a renovação próprios dela. Exemplo para Codex (troque `codex` por `anthropic` se for o provedor configurado):
+
+```sh
+python3 -IB bridge/plan.py --state "$ESTADO" --provider codex --source manual --window 5h --used 8.25 --reset "$RESET_5H"
+```
+
+Não informe saldo restante nem custo de API. A ponte usa o instante de recebimento em segundos Unix. Na mesma janela e no mesmo segundo, vale a última leitura. A renovação da janela curta deve ocorrer nos próximos 18.000 segundos, e a última coleta válida (ou o marco inicial) não pode ter mais de 15 minutos. Se a coleta estiver atrasada, aguarde a retomada e envie uma leitura atual, não uma cópia antiga.
 
 ## Claude Code: leitura por `statusLine`
 
-O [contrato oficial](https://code.claude.com/docs/en/statusline#available-data) prevê um documento JSON na entrada padrão do comando. A ponte usa somente `rate_limits.seven_day.used_percentage` (número de 0 a 100) e `rate_limits.seven_day.resets_at` (segundos Unix inteiros). Não usa o custo, a janela de contexto, limites de gasto nem o modelo para calcular percentuais.
+O [contrato oficial](https://code.claude.com/docs/en/statusline#available-data) prevê um documento JSON na entrada padrão do comando. A ponte lê `rate_limits.seven_day` e `rate_limits.five_hour` de forma independente, sem `--window`. De cada uma usa somente `used_percentage` (número finito de 0 a 100) e `resets_at` (segundos Unix inteiros). Não usa o custo, a janela de contexto, limites de gasto nem o modelo para calcular percentuais.
 
 Com consentimento, use como comando de `statusLine` (substitua os caminhos absolutos):
 
@@ -43,7 +49,15 @@ Para gerar a sugestão sem alterar configurações, use `python3 -IB bridge/plan
 tee >(/caminho/python3 -IB /caminho/bridge/plan.py --state /caminho/estado --provider anthropic --source claude-statusline) | /caminho/linha-existente
 ```
 
-Só use uma linha existente de confiança: ela também recebe todo o documento. Não salve ou registre o JSON. A entrada da ponte é limitada a 256 KiB; se a janela semanal não estiver disponível, não há leitura. Sem `--display`, saída `0` indica gravação; `2` indica recusa, por exemplo por ausência de campos, estado incompatível, falta do marco ou renovação inválida. Uma recusa não cria zero nem apaga a leitura anterior. `0%` informado é uma medição válida.
+Só use uma linha existente de confiança: ela também recebe todo o documento. Não salve ou registre o JSON. A entrada da ponte é limitada a 256 KiB. Sem `--display`, saída `0` indica gravação de pelo menos uma janela; `2` indica recusa. Uma janela ausente ou inválida não apaga a anterior, não cria zero e não impede a outra leitura válida. `0%` informado é uma medição válida. Se vier só a janela curta, `--display` ainda mostra “semana indisponível”. Os indicadores de leitura do plano em `doctor` e `status` continuam semanais.
+
+## Série de 5 horas no protocolo V2
+
+`five_hour` é uma extensão opcional **apenas na página de offset 0**, mesmo quando `total=0`. Traz trios `[t, used_percentage, resets_at]` em ordem crescente de `t`, com `epoch < t <= collected` e `t < resets_at <= t + 18000`. A ponte envia a medição mais recente de cada intervalo UTC de cinco minutos (`t // 300`), limitada aos últimos 70 dias e aos 20.160 intervalos mais recentes. Uma nova leitura depois de `collected` não substitui a já coletada até a próxima coleta. Sem amostras elegíveis ou no modo `none`, não há chave. A extensão não aparece em `unchanged`, não muda `sizes`, `total`, o cursor nem o alinhamento de `actors` com `ledger`. Uma correção invalida a geração para novas consultas, sem reescrever páginas já congeladas.
+
+O saldo curto é `100 − used_percentage` **da própria franquia**. Essa série fica separada de `samples` e não participa da calibração semanal, da estimativa de saldo semanal nem do percentual semanal por conversa ou subagente.
+
+Na sincronização da ponte, `short_pp` é opcional e acompanha `ledger` linha por linha, inclusive nas páginas vazias de uma imagem com atribuições. Não é um sétimo fluxo. Cada valor não nulo é uma estimativa em pontos do **limite de 5 h**, nunca a coluna semanal `pp`. Uma imagem sem a extensão deixa essa medida indisponível. Não some modelos com participantes nem o curto com o semanal. Veja [atribuição](../docs/ATTRIBUTION.md) e [fronteiras de renovação](../docs/RESETS.md).
 
 ## Claude: quando a ponte pode atribuir pontos por modelo
 
@@ -103,7 +117,7 @@ Em `normalize_usage` do Hermes, `input_tokens` Anthropic já exclui leitura e es
 
 Não há como separar uso externo simultâneo que coincida sistematicamente com o Hermes. Prefira calibrar sem uso paralelo de outros clientes. Correções tardias podem mudar o histórico na próxima coleta, nunca as páginas de uma imagem já congelada. Leituras esparsas, tempo insuficiente ou dados ambíguos podem manter o percentual por modelo indisponível mesmo com saldo visível.
 
-Contrato V2: em todas as imagens novas de `anthropic`, `pace2.cost_model="claude-v1"`. Estados exatos: `coletando`, `validando`, `calibrado`, `divergência`, `dados parciais`. Sem eventos de tentativa da ponte pública, `attempts=0` e `observed=0`: as leituras do plano estão em `samples`. `estimate` é saldo projetado, não uso; sem projeção, `null` e `estimated_at=0`. `ledger.pp` só pode aparecer para `origin="assinatura"`; pontos históricos validados podem coexistir com saldo atual sem projeção. `none` e `codex` não recebem esta versão nem este cálculo.
+Contrato V2: em todas as imagens novas de `anthropic`, `pace2.cost_model="claude-v1"`. Estados exatos: `coletando`, `validando`, `calibrado`, `divergência`, `dados parciais`. Sem eventos de tentativa da ponte pública, `attempts=0` e `observed=0`: as leituras semanais estão em `samples`. `estimate` é saldo projetado, não uso; sem projeção, `null` e `estimated_at=0`. `ledger.pp` só pode aparecer para `origin="assinatura"`; pontos históricos validados podem coexistir com saldo atual sem projeção. `none` e `codex` não recebem esta versão nem este cálculo.
 
 ## Escopo e privacidade
 
@@ -111,7 +125,7 @@ Contrato V2: em todas as imagens novas de `anthropic`, `pace2.cost_model="claude
 - Usam-se contadores de `sessions` e, quando disponíveis, de `session_model_usage`, sem somar duas vezes o total principal. Mensagens do assistente são contadas por horário e sessão, sem ler seus textos. Um contador ausente não vira zero. Para sessões já abertas no marco, a primeira observação cumulativa serve de base, não de consumo retroativo. Intervalos sem hora certa não ganham hora fictícia.
 - A atividade cobre o perfil, inclusive outros modelos. A leitura semanal é geral e pode incluir uso fora do Hermes. A atribuição opcional descrita acima é local, não um extrato do provedor.
 - IDs de sessão são pseudônimos locais por instalação. Só famílias reconhecidas de modelos são publicadas. Títulos e nomes de rotinas ficam desligados por padrão. `--titles` permite títulos salvos de sessões iniciadas e observadas na janela. Há filtros para dados sensíveis, mas títulos livres ainda podem revelar assuntos pessoais.
-- A coleta remove histórico fora da janela de 90 dias e anterior ou igual ao marco. A importação também expira amostras antigas. O vínculo e as configurações persistem. Proteja o diretório inteiro e seus backups. O controle do Gateway é opcional, desativado por padrão e separado da sincronização.
+- A coleta remove histórico fora da janela de 90 dias (70 para a série de 5 horas) e anterior ou igual ao marco. A importação também expira amostras antigas da janela recebida. O vínculo e as configurações persistem. Proteja o diretório inteiro e seus backups. O controle do Gateway é opcional, desativado por padrão e separado da sincronização.
 
 ## Interface local e testes
 
@@ -120,8 +134,7 @@ Antes de iniciar workers, um único estado por processo: `bridge.configure(state
 O pacote inclui `estimates.py` ao lado dos demais módulos. Com Python 3.11+, `cryptography` e OpenSSL com TLS 1.3, em Linux:
 
 ```sh
-cd bridge
-python3 -B -m unittest -v test_public test_estimates test_manager_setup test_statusline
+python3 -B -m unittest discover -s bridge
 ```
 
 Os testes usam diretórios temporários, bancos sintéticos, certificados efêmeros e conexões de loopback. Não exigem instalação do Hermes, contas, provedores, Tailscale nem systemd ativo.

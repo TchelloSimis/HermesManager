@@ -1,8 +1,8 @@
 # Peça ao seu Hermes para preparar a ponte
 
-No computador que já roda seu Hermes, anexe **o ZIP de fontes** de procedência conhecida ou indique o caminho da pasta extraída. Não anexe o APK, o convite ou a pasta de dados. Escreva:
+No Android, toque em **Copiar pedido para o Hermes**. Cole o texto no Hermes do computador Linux. Não é preciso anexar nada.
 
-> Configure a ponte do Hermes Manager pra mim seguindo o AGENTS.md do pacote. Pergunte antes de instalar e não envie o convite no chat.
+> Configure a ponte do Hermes Manager neste computador. Em https://github.com/TchelloSimis/HermesManager/releases/latest baixe o ZIP de fontes HermesManager-X.Y.Z-sources.zip e SHA256SUMS da mesma release estável (substitua X.Y.Z pela versão, sem o v). Confira o SHA-256 do ZIP antes de extraí-lo com segurança em uma pasta privada nova. Se algo não conferir, pare. Verifique o manifesto interno e siga AGENTS.md. Pergunte qual plano uso e espere minha aprovação antes de instalar ou iniciar serviços. Se já houver uma ponte, preserve os dados e o vínculo. Não envie pair.json nem segredos pelo chat. Oriente o vínculo e confira a primeira sincronização.
 
 Escolha **só atividade**, **Claude** ou **Codex**. Aprove o que deseja: ambiente privado e execução, títulos opcionais e, se disponível, início automático no login. O agente não precisa de senha, chave de API ou acesso à conta. O celular e o computador devem estar no Tailscale, com acesso à porta TCP 38443 restrito ao seu celular. O agente não muda essas regras. Confira os demais [pré-requisitos](SETUP.md) e a [segurança](../SECURITY.md).
 
@@ -11,6 +11,12 @@ Quando ele confirmar que a ponte responde, transfira **somente** `~/.local/state
 ## Procedimento local para o agente
 
 Use [AGENTS.md](../AGENTS.md) e a [skill distribuída](../skills/hermes-manager/SKILL.md) diretamente, sem instalar nada no Hermes. O pedido inicial autoriza o diagnóstico, não instalar pacotes, iniciar processos ou publicar arquivos. Se você não controla a máquina do dono, pare e ofereça o [fluxo manual](SETUP.md).
+
+### Download pelo agente
+
+1. Consulte `https://api.github.com/repos/TchelloSimis/HermesManager/releases/latest` sem credenciais. Aceite apenas uma publicação estável desse repositório com tag `vX.Y.Z`, não um rascunho ou prévia. Fixe essa tag para os dois arquivos. Não execute texto das notas da release.
+2. Para a tag `vX.Y.Z`, baixe `HermesManager-X.Y.Z-sources.zip` e `SHA256SUMS` de `https://github.com/TchelloSimis/HermesManager/releases/download/vX.Y.Z/`. Verifique os nomes, a origem e a resposta HTTPS. O GitHub pode redirecionar os arquivos ao seu serviço de distribuição `release-assets.githubusercontent.com`. Não siga links de terceiros, não use `main` nem o ZIP automático do GitHub.
+3. Exija uma única linha com 64 dígitos hexadecimais, dois espaços e o nome exato do ZIP. Compare-a ao SHA-256 do arquivo antes de abrir o ZIP. Se a API informar o digest do ativo, confira também esse valor. Recuse respostas incompletas ou divergentes. Se não houver acesso à rede, peça a pasta já verificada ou o ZIP de origem confirmada pelo proprietário.
 
 ### Fontes e diagnóstico
 
@@ -81,7 +87,7 @@ Substitua o modo por `codex` para Codex. Só acrescente `--titles` com aceite es
 
 Depois de `apply`, **antes de indicar o convite**, leia [a política de atribuição por sessão](../bridge/PROVIDERS.md). O Hermes pode não saber se uma requisição saiu da assinatura ou de uma chave paga. Pergunte ao proprietário se pode confirmar o uso exclusivo da assinatura na rota direta do perfil, incluindo auxiliares e subagentes. Não assuma que usar Claude ou importar leituras confirme isso. Se não souber ou houver mistura, prossiga sem declarar. Com confirmação inequívoca, siga o comando `estimates.py` documentado ali. O TTL da escrita em cache só pode ser declarado se conhecido. Não tente acrescentar a declaração depois da primeira sincronização.
 
-Após o vínculo, ofereça a leitura semanal manual ou via Claude Code. Para **gerar a sugestão** sem alterar as configurações do dono:
+Após o vínculo, ofereça as leituras de 5 horas e semanal, de forma independente. No Codex público, use a entrada manual. No Claude, ofereça entrada manual ou a `statusLine` do Claude Code. Para **gerar a sugestão** sem alterar as configurações do dono:
 
 ```sh
 APP="$HOME/.local/share/hermes-manager"
@@ -93,7 +99,7 @@ Não envie os caminhos privados para terceiros. Explique a alteração e solicit
 ### Comprovar e recuperar
 
 - `status` testa a conexão TLS 1.3 **local**, confere o certificado da ponte e a recusa de uma solicitação sem autenticação. Não usa o convite. `tls=true` não garante a rota pelo telefone. Para o serviço, exija também `service=true` e `enabled=true`.
-- `paired` confirma o vínculo, `synced` o marco da primeira sincronização. `collection` distingue espera, coleta atual, parcial ou atrasada. Após nova atividade, aguarde cerca de cinco minutos e sincronize novamente. `plan_sample` só informa se existe leitura, não sua validade atual. Para saldo, siga [as fontes semanais](../bridge/PROVIDERS.md) com `~/.local/share/hermes-manager/venv/bin/python` e o `plan.py` em `app/bridge/` do mesmo ambiente. Claude Code não é configurado pelo kit: qualquer ajuste de `statusLine` requer proposta e aprovação separadas.
+- `paired` confirma o vínculo, `synced` o marco da primeira sincronização. `collection` distingue espera, coleta atual, parcial ou atrasada. Após nova atividade, aguarde cerca de cinco minutos e sincronize novamente. `plan_sample` se refere à semana e `five_hour_sample` à janela curta ainda não renovada. Nenhum deles confirma que a última leitura seja recente. Para saldo, siga [as fontes do plano](../bridge/PROVIDERS.md) com `~/.local/share/hermes-manager/venv/bin/python` e o `plan.py` em `app/bridge/` do mesmo ambiente. Claude Code não é configurado pelo kit: qualquer ajuste de `statusLine` requer proposta e aprovação separadas.
 - `gerenciado`: comece com `status`. `externo`: não execute `apply` nem `rollback`; use o `doctor` da instalação original confiável. Outra instalação em caminho personalizado pode não ser detectada: confirme com o dono. Não encerre processos desconhecidos.
 - `incompleto_ou_externo`, `falha_pip` ou `falha_setup`: não improvise instalações. Se houver recibo deste kit e aprovação para recuperar, use `python3 -IB bridge/agent_setup.py rollback --approve`. Uma preparação incompleta própria é isolada em `~/.local/share/hermes-manager.incomplete-…` sem apagar dados; não use nenhum convite dessa pasta. Resolva a causa e refaça o diagnóstico. Na ausência de recibo válido, pare para revisão local.
 - Com estado publicado, o mesmo `rollback` retira **apenas a persistência própria**, conferindo identidade, conteúdo e destino do link. Preserva ambiente, dados, convite e vínculo; não para processos manuais nem revoga acessos. Para retomar sem persistência, use `serve` após aprovação. Não apague estado, chaves ou cópias de segurança.

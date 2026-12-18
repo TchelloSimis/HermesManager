@@ -1,7 +1,7 @@
 ---
 name: hermes-manager
 description: Configure a ponte privada do Hermes Manager no Linux.
-version: 1.0.0
+version: 1.2.0
 platforms: [linux]
 metadata:
   hermes:
@@ -10,7 +10,7 @@ metadata:
 
 # Configurar o Hermes Manager
 
-Use quando o dono pedir para preparar, verificar ou retomar a ponte do app Android. É um roteiro para usar **localmente**, sem instalação da skill. Requer o ZIP de fontes completo e confiável ou sua pasta verificada. Não procure o pacote em repositórios de terceiros. Não peça credenciais, conteúdo do convite ou histórico. Se a ferramenta não opera no computador certo, informe o bloqueio.
+Use quando o dono pedir para preparar, verificar ou retomar a ponte do app Android. É um roteiro para usar **localmente**, sem instalação da skill. Sem anexo, [baixe e verifique o kit da release oficial](../../docs/AGENTE.md#download-pelo-agente). Se já recebeu o ZIP de fontes confiável ou a pasta verificada, use essa cópia. Não procure o pacote em repositórios de terceiros. Não peça credenciais, conteúdo do convite ou histórico. Se a ferramenta não opera no computador certo, informe o bloqueio.
 
 ## Preparar e pedir consentimento
 

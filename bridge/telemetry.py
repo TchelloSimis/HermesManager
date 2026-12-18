@@ -2,6 +2,7 @@
  details are independent projections, never operands in its totals."""
 import bisect
 import datetime as dt
+import hashlib
 import hmac
 import json
 import re
@@ -14,9 +15,22 @@ FIELDS = 'api_call_count input_tokens output_tokens cache_read_tokens cache_writ
 PUBLIC = 't,span,a,id,k,model,origin,task,calls,inp,outp,rd,wr,reason,first_at,last_at,pp'
 MAIN = (None, '', 'main', 'voice_chat')
 AUX = ('approval','background_review','compression','title_generation','vision')
+FIVE_HOURS = 5*3600
+FIVE_STEP = 300
+FIVE_KEEP = 70*86400
+FIVE_LIMIT = FIVE_KEEP//FIVE_STEP
+
+
+def five_schema(c):
+    # Additive upgrade, also for a statusLine that runs before the next init.
+    c.execute('create table if not exists five_hour(t integer primary key,u real not null,r integer not null)')
+    columns = [(row[1],row[2],row[5]) for row in c.execute('pragma table_xinfo(five_hour)')]
+    if columns != [('t','INTEGER',1),('u','REAL',0),('r','INTEGER',0)]:
+        raise ValueError('esquema inesperado')
 
 
 def schema(c):
+    five_schema(c)
     c.executescript("""
     CREATE TABLE IF NOT EXISTS archive(t INTEGER,a TEXT,id TEXT,k TEXT,model TEXT,n INTEGER,PRIMARY KEY(t,a,id));
     CREATE TABLE IF NOT EXISTS counters(k TEXT PRIMARY KEY,v TEXT);
@@ -48,6 +62,10 @@ def label(model):
     # A user-defined endpoint name can contain account data. Only expose
     # recognized public model families; keep the full identity under HMAC.
     if isinstance(model,str):
+        # Exact public slugs in Hermes agent/model_metadata.py. Do not allow
+        # arbitrary endpoint suffixes, even when the prefix is a known GPT.
+        if re.fullmatch(r'(?:openai/)?gpt-6(?:-(?:astra|sol|luna)|\.1-(?:sol|terra)|\.2-(?:astra|sol)|\.3-astra)',model):
+            return model
         match=re.fullmatch(r'(?:anthropic/)?(claude-(?:(?:sonnet|opus|haiku)-[1-9](?:[.-]\d{1,2})?|[1-9](?:[.-]\d{1,2})?-(?:sonnet|opus|haiku)))(?:-\d{8}|-latest)?',model.lower())
         if match:return match[1]
     pattern = (r'(?:(?:openai/)?gpt-[1-9](?:\.\d{1,2})?|o[1-9]|k[1-9]|kimi-(?:k[1-9](?:\.\d)?|for-coding)'
@@ -159,7 +177,7 @@ CHANNELS={'bot_room':'Grupo','hosted_room':'Grupo','group':'Grupo','group_chat':
 # Match ActivityRows.PRIVATE before storage, not just at display. Java's
 # default \\w in the long-token rule is ASCII; keep ordinary CJK titles.
 PRIVATE=re.compile(
-    r'(?i)(?:https?|ssh|ftp)://|www\.|[\r\n]|-----BEGIN|eyJ[\w-]+\.[\w-]+\.|'
+    r'(?i)sa-\d+-[a-f0-9]{8}|(?:https?|ssh|ftp)://|www\.|[\r\n]|-----BEGIN|eyJ[\w-]+\.[\w-]+\.|'
     r'(?:senha|password|passwd|secret|api[_ -]?key|token|authorization|cookie|bearer|chave privada)\s*[:= ]\s*\S+|'
     r'(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza)[\w-]{8,}|'
     r'[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}|(?:\d[ ()+.-]*){10,}|[a-z0-9_-]{30,}|'
@@ -181,7 +199,102 @@ def clean_title(value):
     return text[:160] if text.strip(' …') else ''
 
 
-def _active_titles(c,db,name,salt,floor,stamp,cols,title,parent):
+def _lineage(db,name,stamp):
+    """Normalize only proven worker edges. A peer can restamp source;
+    created_source survives it. A rotation inherits the original dispatch
+    markers (agent/subagents/sessions.py), not a new delegation. Never let
+    the config, a goal or the short, collision-prone worker ID leave SQL.
+    """
+    cols=columns(db,'sessions')
+    where,args=scope(db,name)
+    def field(k):return k if k in cols else 'null'
+    config=("case when json_valid(model_config) then model_config end"
+            if 'model_config' in cols else 'null')
+    sql=f"""with scoped as (
+        select id,{field('source')} src,{field('parent_session_id')} parent,started_at,
+               {field('created_source')}='subagent' worker,{field('end_reason')}='compression' compressed,
+               {config} cfg,{field('model_config')} is not null configured
+        from sessions where started_at>0 and started_at<? and {where}
+        ), edges as (
+        select id,src,parent,started_at,worker,compressed,(configured and cfg is null) damaged,
+               json_extract(cfg,'$._delegate_from') origin,json_extract(cfg,'$._subagent_id') tag,
+               (json_extract(cfg,'$._branched_from') is not null or
+                json_extract(cfg,'$._reset_from') is not null or
+                json_type(cfg,'$._chat_adopted') not in ('false','null')) fork,
+               (json_type(cfg,'$._chat_adopted')='true' and json_type(cfg,'$._branched_from') is null
+                and json_type(cfg,'$._reset_from') is null) adopted from scoped
+        ) select s.id,s.src,s.parent,s.started_at,s.worker,s.fork,s.damaged,s.origin is not null,s.tag is not null,
+            typeof(s.origin)='text' and s.origin<>'' and s.origin=s.parent,
+            p.compressed,s.adopted,
+            (typeof(s.origin)='text' and s.origin<>'' and s.origin=p.origin and
+             (s.tag is null or p.tag is null or (typeof(s.tag)='text' and s.tag<>'' and s.tag=p.tag)))
+        from edges s left join edges p on p.id=s.parent"""
+    tree={}; hops={}; explicit=set()
+    for sid,src,parent,start,worker,fork,damaged,marked,tagged,direct,compressed,adopted,inherited in db.execute(sql,(stamp+1,*args)):
+        if not sid:continue
+        if src=='unknown':src=None
+        if damaged and (parent or worker or src=='subagent'):
+            src=None
+        elif worker or src=='subagent' or marked or tagged:
+            if adopted and src!='tool' and (worker or direct):
+                # The chat now owns this route. There is no adoption timestamp:
+                # its own historic work remains unattributed, not relabelled.
+                src,parent=':adopted:',None
+            elif fork or src=='tool':
+                src=None
+            elif direct:
+                src='subagent';explicit.add(sid)
+            elif compressed and inherited:
+                src='subagent';hops[sid]=parent
+            elif marked or (tagged and not worker and src!='subagent'):
+                src=None
+            else:
+                # Legacy stores may have only source + parent_session_id.
+                src='subagent'
+                if worker:explicit.add(sid)
+        tree[sid]=(src,parent,start)
+    # Flatten verified rotations only. Never collapse two dispatches, even
+    # under the same parent and with identical short IDs and model names.
+    invalid=_backwards(tree)
+    aliases={}
+    for sid in hops:
+        path=set(); cur=sid
+        while cur in hops and cur not in aliases and cur not in invalid and cur not in path:
+            path.add(cur);cur=hops[cur]
+        if cur in invalid or cur in path or cur not in tree or tree[cur][0]!='subagent':
+            invalid.update(path)
+        else:
+            aliases.update(dict.fromkeys(path,aliases.get(cur,cur)))
+    for sid in invalid:tree[sid]=(None,None,tree[sid][2])
+    for sid,first in aliases.items():tree[sid]=('subagent',tree[first][1],tree[sid][2])
+    return tree,aliases,explicit
+
+
+def _store_families(c,name,salt,families,lineage):
+    # Keep checkpoints, calibration and event times on the physical session.
+    # Only the participant projection aliases verified rotations. The two
+    # pseudonyms in this private map expire with the observed family row.
+    _,aliases,explicit=lineage
+    a=agent(name)
+    c.executemany('insert or replace into family values(?,?,?,?,?,?)',families)
+    previous={k[8:] for k, in c.execute("select k from counters where k glob 'segment:*'")}
+    if aliases or previous:
+        mapped={identity(salt,name,sid):identity(salt,name,first) for sid,first in aliases.items()}
+        c.executemany("delete from counters where k='segment:'||?",
+                      ((child,) for _,child,_,_,_,_ in families if child in previous and child not in mapped))
+        c.executemany("insert or replace into counters values('segment:'||?,?)",
+                      ((child,mapped[child]) for _,child,_,_,depth,_ in families if depth and child in mapped))
+    # Old collectors treated a peer-restamped session as a principal. Repair
+    # only when the immutable creating surface or an explicit edge proves it.
+    if explicit or aliases:
+        proven={identity(salt,name,sid) for sid in explicit.union(aliases)}
+        stale=c.execute('''select x.rowid,x.id from ledger x join family f on f.a=x.a and f.child=x.id
+                           where x.a=? and x.delegated=0 and f.depth>0''',(a,))
+        repairs=[(row,) for row,child in stale if child in proven]
+        c.executemany('update ledger set delegated=1 where rowid=?',repairs)
+
+
+def _active_titles(c,db,name,salt,floor,stamp,title,lineage):
     # A checkpoint, an open session and a family row are not activity.
     # Use the same evidence as prune, including archive-only observations.
     a=agent(name)
@@ -191,20 +304,16 @@ def _active_titles(c,db,name,salt,floor,stamp,cols,title,parent):
     if not active:return {}
     # Only identifiers and ancestry are needed to authorize a title lookup.
     # Closed pre-cut sessions may have been skipped entirely by reconcile.
-    where,args=scope(db,name)
-    rows=db.execute('select id,source,'+parent+',started_at from sessions where started_at>0 and started_at<? and '+where,
-                    (stamp+1,*args))
-    tree={sid:(src,p,start) for sid,src,p,start in rows if sid}
-    invalid=_backwards(tree)
+    tree=lineage[0]
     roots=set()
     families=[]
     for sid in tree:
         ident=identity(salt,name,sid)
         if ident not in active:continue
-        root,k,depth,category=family(tree,sid,invalid)
+        root,k,depth,category=family(tree,sid)
         families.append((a,ident,identity(salt,name,root) if depth else ident,k,depth,category))
-        if category!='isolado' and tree[root][2]>=floor:roots.add(root)
-    c.executemany('insert or replace into family values(?,?,?,?,?,?)',families)
+        if category!='isolado' and tree[root][0]!=':adopted:' and tree[root][2]>=floor:roots.add(root)
+    _store_families(c,name,salt,families,lineage)
     sessions={}
     roots=list(roots)
     for i in range(0,len(roots),500):
@@ -220,14 +329,13 @@ def _active_titles(c,db,name,salt,floor,stamp,cols,title,parent):
     return sessions
 
 
-def capture_labels(c,db,name,home,salt,floor=0,stamp=0):
+def capture_labels(c,db,name,home,salt,floor=0,stamp=0,lineage=None):
     cols=columns(db,'sessions')
     if not {'id','source'}<=cols:return
     if floor and 'started_at' not in cols:return
     title='substr(title,1,1024)' if 'title' in cols else 'null'
-    parent='parent_session_id' if 'parent_session_id' in cols else 'null'
     if not floor:raise ValueError('marco ausente')
-    sessions=_active_titles(c,db,name,salt,floor,stamp,cols,title,parent)
+    sessions=_active_titles(c,db,name,salt,floor,stamp,title,lineage or _lineage(db,name,stamp))
     keys={}
     for sid,(src,_,_) in sessions.items():
         if src=='cron' and (m:=re.fullmatch(r'cron_([\w-]+)_\d{8}_\d{6}',sid)):
@@ -265,6 +373,8 @@ def family(sessions,sid,foreign=()):
         src,parent = sessions[current][:2]
         if seen and (parent in seen or parent==current):
             break
+        if src==':adopted:':
+            return current,'chat',len(seen),'chat' if seen else 'isolado'
         if src=='cron':
             return current,'rotina',len(seen),'rotina'
         if src and src!='subagent':
@@ -292,7 +402,7 @@ def _backwards(tree):
             if src=='subagent' and parent in tree and tree[parent][2]>start}
 
 
-def reconcile(db,stamp,name,floor=0,claude=False):
+def reconcile(db,stamp,name,floor=0,claude=False,lineage=None,conflicts=None):
     """Present every model route once. Session counters contain the main
     routes, NOT auxiliary requests. Never add a second session total. Only
     recover componentwise residuals with consistent, comparable evidence."""
@@ -301,12 +411,8 @@ def reconcile(db,stamp,name,floor=0,claude=False):
         if sid in sessions:
             raise ValueError('sessão ambígua')
         sessions[sid]=row
-    foreign = set()
-
     # Eligibility for ancestry does not authorize any usage or title.
-    eligible={sid:(row[0],row[1],row[5]) for sid,row in sessions.items()
-              if not floor or 0<int(row[5] or 0)<=stamp}
-    if floor:foreign.update(_backwards(eligible))
+    eligible=(lineage or _lineage(db,name,stamp))[0] if floor else sessions
     grouped = defaultdict(list)
     nr = 0
     for sid,*row in read(db,'session_model_usage','session_id model billing_provider billing_mode task first_seen last_seen',name,claude):
@@ -343,11 +449,13 @@ def reconcile(db,stamp,name,floor=0,claude=False):
         if floor and end and int(end)<floor and all(int(r[5] or 0)<floor for r in routes):
             # A closed historical session is not a subtraction baseline.
             continue
+        if ambiguous and conflicts is not None:conflicts.add(sid)
         if claude and (ambiguous or (main and any(residual)) or src not in CHANNELS):
             # Keep activity; a conflicting denominator cannot train a scale.
             routes=[(m,p,(mode[0],mode[1],False) if isinstance(mode,tuple) else mode,*rest)
                     for m,p,mode,*rest in routes]
-        yield sid,family(eligible,sid,foreign),parent,src=='subagent',routes,stats
+        delegated=eligible.get(sid,(src,))[0]=='subagent'
+        yield sid,family(eligible,sid),parent,delegated,routes,stats
 
 
 def capture_profile(c,db,name,salt,stamp,prev):
@@ -438,6 +546,7 @@ def epoch(c):
 
 
 def prune(c,cut,stamp):
+    c.execute('delete from five_hour where t<?',(max(cut+1,stamp-FIVE_KEEP),))
     floor=max(cut+1,stamp-90*86400)
     for table,col in [('samples','t'),('history','t'),('archive','t'),('details','t'),
                       ('ledger','first_at')]:
@@ -452,6 +561,8 @@ def prune(c,cut,stamp):
     # miss (e.g. baseline-only sessions). Subtract once, then use the PK.
     c.execute('''delete from family where (a,child) in (select a,child from family
                  except select a,id from ledger except select a,id from archive)''')
+    c.execute("""delete from counters where k glob 'segment:*' and not exists
+                 (select 1 from family where a=? and child=substr(counters.k,9) and depth>0)""",(agent('default'),))
     c.execute('''delete from labels where (a,id) in (select a,id from labels
                  except select a,root from family except select a,child from family where depth=0)''')
     c.execute('update ledger set t=? where t>0 and t<?',(floor,floor))
@@ -475,7 +586,9 @@ def capture_v2(c,db,name,salt,stamp,cut):
         'select route,id,seen,until_at,totals from checkpoint where agent=?',(name,))}
     previous=c.execute('select stamp from reconciliation where agent=?',(name,)).fetchone()
     if previous and previous[0]>stamp:raise ValueError('snapshot antigo')
-    known={r[0] for r in old.values()}
+    # Queued children reserve zeroed sessions. A zero-only checkpoint
+    # cannot overlap paid usage, even for a first call in the same second.
+    known={sid for sid,_,_,nums in old.values() if any(nums) or None in nums}
     routed={key for key, in c.execute("select k from counters where k like 'main:%'")}
     current=set()
     families=[]
@@ -488,7 +601,9 @@ def capture_v2(c,db,name,salt,stamp,cut):
         def revoke(key):
             c.execute('delete from claude_rows where route=?',(key,))
             c.execute("update ledger set origin='não confirmado' where route=? and origin='assinatura'",(key,))
-    for sid,(root,k,depth,category),parent,delegated,rows,_ in reconcile(db,stamp,name,floor,claude):
+    lineage=_lineage(db,name,stamp)
+    conflicts=set()
+    for sid,(root,k,depth,category),parent,delegated,rows,_ in reconcile(db,stamp,name,floor,claude,lineage,conflicts):
         ident=identity(salt,name,sid)
         families.append((a,ident,identity(salt,name,root) if depth else ident,k,depth,category))
         # Do not switch back to a session total when the model breakdown
@@ -569,9 +684,21 @@ def capture_v2(c,db,name,salt,stamp,cut):
                 c.execute('insert into claude_rows values(last_insert_rowid(),?,?,?)',(key,canonical,start))
             if before and 0<stamp-seen<=900 and None not in delta:
                 c.execute('insert into details values(NULL,?,?,?,?,?,?,?,?,?,?,?,?,?)',(stamp,*meta,*delta))
-    c.executemany('insert or replace into family values(?,?,?,?,?,?)',families)
-    # Never publish historical reconciliation totals or pre-cut session counts.
-    c.execute('insert or replace into reconciliation values(?,?,0,0,0,0,0,?)',(name,stamp,'[]'))
+    _store_families(c,name,salt,families,lineage)
+    # A revised session total can contradict an unchanged route. Do not let
+    # that evidence train either window, even after a later source deletion.
+    # Only count ambiguous sessions represented in the post-cut ledger.
+    ambiguous=0
+    if plan=='codex' and conflicts:
+        candidates={identity(salt,name,sid) for sid in conflicts}
+        retained={sid for sid, in c.execute('select distinct id from ledger where a=? and first_at>=?',(a,floor))}
+        bad=list(candidates & retained)
+        ambiguous=len(bad)
+        for i in range(0,ambiguous,400):
+            part=bad[i:i+400]
+            c.execute("update ledger set origin='não confirmado',pp=null where a=? and origin='assinatura' and id in ("
+                      +','.join('?' for _ in part)+')',(a,*part))
+    c.execute('insert or replace into reconciliation values(?,?,0,0,0,?,0,?)',(name,stamp,ambiguous,'[]'))
 
 
 def capture(c,profiles,salt,stamp,*,names=False):
@@ -616,7 +743,7 @@ def activity(db,name,salt,low,stamp):
     return low,high,batch
 
 
-def _message_counts(db,floor,stamp,name):
+def _message_counts(db,floor,stamp,name,lineage=None):
     if not columns(db,'messages'):return ()
     where,args=scope(db,name)
     # The large table contains message bodies; Hermes indexes time *within*
@@ -628,9 +755,20 @@ def _message_counts(db,floor,stamp,name):
         join pragma_index_info(i.name) b on b.seqno=1 and b.name='timestamp'
         where not i.partial limit 1''').fetchone()
     keys = 'session_id in (select distinct session_id from messages) and ' if by_session else ''
-    return db.execute('select cast(timestamp as integer),session_id,count(*) from messages where '+keys+
-                      "timestamp>=? and timestamp<? and role='assistant' and session_id in "
-                      "(select id from sessions where "+where+") group by 1,2",(floor,stamp+1,*args))
+    filtered=(" from messages where "+keys+"timestamp>=? and timestamp<? and role='assistant' "
+              "and session_id in (select id from sessions where "+where+")")
+    if 'message_uid' in columns(db,'messages'):
+        # Compaction and rotation clone the tail. Count only the first copy
+        # of each durable UID within its verified worker (never across peers).
+        # A missing UID is not evidence of a copy. No UID leaves SQLite.
+        tree,aliases,_=lineage or _lineage(db,name,stamp)
+        owners={sid:first for sid,first in aliases.items() if family(tree,sid)[2]}
+        db.create_function('segment_owner',1,lambda sid:owners.get(sid,sid))
+        filtered=(" from (select timestamp,session_id,row_number() over (partition by "
+                  "segment_owner(session_id),nullif(message_uid,''),case when nullif(message_uid,'') is null "
+                  "then rowid end order by rowid) copy"+filtered+") where copy=1")
+    return db.execute('select cast(timestamp as integer),session_id,count(*)'+filtered+' group by 1,2',
+                      (floor,stamp+1,*args))
 
 
 def archive_v2(c,profiles,salt,stamp,cut):
@@ -643,7 +781,8 @@ def archive_v2(c,profiles,salt,stamp,cut):
                 # exactly. Replaying a truncated source cannot erase history.
                 ids={}
                 data=[]
-                for at,sid,n in _message_counts(db,floor,stamp,name):
+                lineage=_lineage(db,name,stamp) if 'message_uid' in columns(db,'messages') else None
+                for at,sid,n in _message_counts(db,floor,stamp,name,lineage):
                     if not sid:continue
                     if sid not in ids:ids[sid]=identity(salt,name,sid)
                     data.append((at,agent(name),ids[sid],'chat','unknown',n))
@@ -651,7 +790,7 @@ def archive_v2(c,profiles,salt,stamp,cut):
                     do update set n=excluded.n where n<excluded.n""",data)
                 if (c.execute("select 1 from sqlite_temp_master where type='table' and name='pending_labels'").fetchone()
                         and c.execute('delete from temp.pending_labels where agent=? and stamp=?',(name,stamp)).rowcount):
-                    capture_labels(c,db,name,path.parent,salt,floor,stamp)
+                    capture_labels(c,db,name,path.parent,salt,floor,stamp,lineage)
         except (sqlite3.Error,OSError,TypeError,ValueError,OverflowError):
             c.execute('rollback to activity')
             c.execute('insert or replace into coverage values(?,?,0)',(name,stamp))
@@ -747,7 +886,7 @@ def attribute(c):
                 candidate = rows[i]
             i += 1
         if not (0<right-left<=900 and 0<=base<used<=100 and min(renewal,reset)>right
-                and abs(reset-renewal)<3600 and i-bisect.bisect_left(ends,left-300)==1):
+                and reset==renewal and i-bisect.bisect_left(ends,left-300)==1):
             continue
         row,start,end,origin,ident = candidate
         if origin!='assinatura' or not left<start<=end<=right:
@@ -768,7 +907,7 @@ def summary(c):
         days,hits = c.execute("""with pairs as (
             select t,u,r,lag(t) over w pt,lag(u) over w pu,lag(r) over w pr from samples window w as (order by t)),
             days as (select distinct date(t-1,'unixepoch','localtime') d from pairs
-                where u>pu and t-pt<=900 and abs(r-pr)<3600 and r>t and pr>pt),
+                where u>pu and t-pt<=900 and r=pr and r>t and pr>pt),
             hits as (select distinct date(t,'unixepoch','localtime') d from ledger where t>0 and origin='assinatura')
             select count(*),count(hits.d) from days left join hits using(d)""").fetchone()
         if days:
@@ -795,8 +934,10 @@ LABELS = '''select l.a,l.id,l.title,l.channel,l.routine,
 V2_LABELS = '''with observed as (
     select a,id from ledger union select a,id from archive
     ), roots as (
-    select o.a,coalesce(f.root,o.id) root,count(case when f.depth>0 then 1 end) n,min(f.category) category
-    from observed o left join family f on f.a=o.a and f.child=o.id group by 1,2
+    select o.a,coalesce(f.root,o.id) root,
+        count(distinct case when f.depth>0 then coalesce(s.v,o.id) end) n,min(f.category) category
+    from observed o left join family f on f.a=o.a and f.child=o.id
+    left join counters s on s.k='segment:'||o.id group by 1,2
     ) select r.a,r.root,coalesce(l.title,''),coalesce(l.channel,case r.category when 'grupo' then 'Grupo'
         when 'rotina' then 'Rotina' else 'Conversa' end),coalesce(l.routine,''),r.n
     from roots r left join labels l on l.a=r.a and l.id=r.root
@@ -804,6 +945,9 @@ V2_LABELS = '''with observed as (
 V2_DETAILS = '''select d.seq,d.t,d.a,coalesce(f.root,d.id),coalesce(f.k,d.k),d.model,
     d.origin,d.task,d.calls,d.inp,d.outp,d.rd,d.wr,d.reason from details d
     left join family f on f.a=d.a and f.child=d.id order by d.seq'''
+LEDGER = '''select x.t,x.span,x.a,coalesce(f.root,x.id) as id,coalesce(f.k,x.k) as k,
+        x.model,x.origin,x.task,x.calls,x.inp,x.outp,x.rd,x.wr,x.reason,x.first_at,x.last_at,x.pp{extra}
+        from ledger x left join family f on f.a=x.a and f.child=x.id order by x.rowid'''
 QUERIES = {
     'samples':"select t,u,r from samples where t<=(select v from pace_meta where k='last_good') order by t",
     'activity':'select t,agent,id,kind,n from history order by t',
@@ -813,10 +957,59 @@ QUERIES = {
     'archive':'''select x.t,x.a,coalesce(f.root,x.id),min(coalesce(f.k,x.k)),
         case when min(x.model)=max(x.model) then min(x.model) else 'outro' end,sum(x.n)
         from archive x left join family f on f.a=x.a and f.child=x.id group by 1,2,3 order by 1,2,3''',
-    'ledger':'''select x.t,x.span,x.a,coalesce(f.root,x.id) as id,coalesce(f.k,x.k) as k,
-        x.model,x.origin,x.task,x.calls,x.inp,x.outp,x.rd,x.wr,x.reason,x.first_at,x.last_at,x.pp
-        from ledger x left join family f on f.a=x.a and f.child=x.id order by x.rowid''',
+    'ledger':LEDGER.format(extra=''),
 }
+
+
+def v2_queries(*, include_rowid=False):
+    # One join and one ordering for both projections. Private evidence never
+    # becomes an independent stream (nor a seventh entry in sizes).
+    queries=dict(QUERIES,labels=V2_LABELS,details=V2_DETAILS,
+                 ledger=LEDGER.format(extra=""",coalesce((select v from counters where k='segment:'||x.id),x.id),
+                                         x.delegated,f.depth,f.category""" + (',x.rowid' if include_rowid else '')))
+    queries['archive']=queries['archive'].replace('select x.t,','select min(x.t),').replace('group by 1,2,3','group by x.t/3600,2,3')
+    return queries
+
+
+def _actor(root,child,delegated,depth,category):
+    # family() validated the in-profile chain, including pre-cut ancestors.
+    # The captured flag must agree; task is a route role, NOT an author.
+    if (category not in ('chat','grupo','rotina') or type(depth) is not int
+            or not isinstance(root,str) or not re.fullmatch('[0-9a-f]{12}',root)
+            or not isinstance(child,str) or not re.fullmatch('[0-9a-f]{12}',child)):
+        return None
+    if depth==0 and root==child and delegated==0:return ''
+    if depth>0 and root!=child and delegated==1:
+        # Both IDs are already installation- and profile-salted HMACs.
+        return hashlib.sha256(f'actor-v1:{root}:{child}'.encode()).hexdigest()[:32]
+    return None
+
+
+def v2_body(body):
+    # Split only at serialization: byte-limit bisections still partition by
+    # ledger ROWS. Always advertise the mode, including on ledger-free pages.
+    ledger=[];actors=[]
+    for row in body['ledger']:
+        ledger.append(row[:17])
+        actors.append(_actor(row[3],*row[17:]))
+    return dict(body,ledger=ledger,actors=actors)
+
+
+def five_extension(c,provider,cut,collected):
+    # Filter BEFORE choosing the newest sample: a pending import in the same
+    # bucket must not hide its predecessor from an already collected cut.
+    if provider not in ('anthropic','codex'):
+        return {}
+    if c.execute("select v from pace_meta where k='provider'").fetchone() != (provider,):
+        return {}
+    floor=max(cut+1,collected-FIVE_KEEP)
+    rows=c.execute('''select t,u,r from five_hour where t in (
+        select max(t) from five_hour where t between ? and ?
+        and typeof(u) in ('integer','real') and u between 0 and 100
+        and typeof(r)='integer' and t<r and r<=t+?
+        group by t/? order by max(t) desc limit ?
+        ) order by t''',(floor,collected,FIVE_HOURS,FIVE_STEP,FIVE_LIMIT)).fetchall()
+    return {'five_hour':rows} if rows else {}
 
 
 def image(c,job):
@@ -831,14 +1024,12 @@ def image(c,job):
         if not initial and not ready(c):
             failed=c.execute('select count(*) from coverage where ok=0').fetchone()[0]
             return dict(pending=True,failed=max(1,failed),more=False)
-        queries=dict(QUERIES)
-        if job in ('labels-start','v2-start'):queries['labels']=LABELS
+        queries=v2_queries() if cut else dict(QUERIES)
+        if job=='labels-start':queries['labels']=LABELS
         extra={}
         if cut:
-            queries.update(labels=V2_LABELS,details=V2_DETAILS)
             meta=json.loads(c.execute("select v from pace_meta where k='pace2'").fetchone()[0])
             extra=dict(protocol=2,epoch=cut,pace2=meta)
-            queries['archive']=QUERIES['archive'].replace('select x.t,','select min(x.t),').replace('group by 1,2,3','group by x.t/3600,2,3')
         collected=c.execute("select v from pace_meta where k='last_good'").fetchone()[0]
         sizes = [c.execute('select count(*) from ('+sql+')').fetchone()[0] for sql in queries.values()]
         total = sum(sizes)
@@ -859,6 +1050,9 @@ def image(c,job):
             end = pos+PAGE-room
             if end!=min(total,pos+PAGE):
                 raise ValueError('imagem incompleta')
+            if cut:
+                body=v2_body(body)
+                if pos==0:body.update(five_extension(c,meta.get('provider'),cut,collected))
             body.update(image=token,offset=pos,total=total,sizes=sizes,more=end<total,
                         next=f'ledger-{token}-{end}' if end<total else '',failed=0,coverage_summary=text,
                         collected=collected,frozen=now,**extra)

@@ -35,13 +35,19 @@ def inventory():
         if path not in {'LICENSE', 'NOTICE', 'AGENTS.md', 'README.md', 'SECURITY.md',
                         'THIRD_PARTY.md', '.gitignore', '.github/workflows/delivery.yml',
                         'android/.gitignore', 'docs/telas.png', 'bridge/requirements.txt',
-                        'android/res/raw/material_license.txt'} and not re.fullmatch(
-                r'(?:android|bridge|docs|skills|tests|tools)/[a-zA-Z0-9_/-]+\.(?:py|sh|md|java|xml)', path):
+                        'android/res/raw/material_license.txt', 'android/build.gradle.kts',
+                        'android/settings.gradle.kts', 'android/gradle.properties', 'android/gradlew',
+                        'android/gradlew.bat', 'android/gradle/wrapper/gradle-wrapper.properties',
+                        'android/gradle/wrapper/gradle-wrapper.jar'} and not re.fullmatch(
+                r'(?:android|bridge|docs|skills|tests|tools)/[a-zA-Z0-9_/-]+\.(?:py|sh|md|java|kt|xml)', path):
             raise ValueError('Unexpected release input: ' + path)
         body = subprocess.check_output(['git', 'cat-file', 'blob', oid], cwd=ROOT)
         if body != (ROOT / path).read_bytes() or len(body) > 2_000_000:
             raise ValueError('Dirty or oversized source: ' + path)
-        if not path.endswith('.png'):
+        if path == 'android/gradle/wrapper/gradle-wrapper.jar':
+            if sha256(body).hexdigest() != '498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80fc80e134484f17':
+                raise ValueError('Unverified Gradle wrapper')
+        elif not path.endswith('.png'):
             text = body.decode('utf-8')
             if re.search(r'-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|gh[pousr]_[a-zA-Z0-9]{30,}|github_pat_[a-zA-Z0-9_]{30,}|/home/[a-zA-Z0-9_-]+/|\.ts\.net\b', text):
                 raise ValueError('Review potential secret or local path: ' + path)

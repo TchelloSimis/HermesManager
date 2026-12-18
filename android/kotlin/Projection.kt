@@ -1,0 +1,257 @@
+package br.com.tchello.pace
+
+import java.util.NavigableMap
+import java.util.Random
+import java.util.TreeMap
+
+/** Demanda acumulada em p.p., sem limitar ao saldo: o excesso indica risco. */
+class Projection private constructor(p: Pace) {
+    @JvmField val usual: NavigableMap<Long, Double> = TreeMap()
+    @JvmField val future: NavigableMap<Long, DoubleArray> = TreeMap()
+    @JvmField var basis = "Sem histórico suficiente"
+    @JvmField var provisional = false
+    @JvmField var usualProvisional = false
+    @JvmField var provisionalSource: String? = null
+    @JvmField var riskAt = 0L
+    private val origin = p.t
+
+    companion object {
+        private val HOURS = intArrayOf(6, 24, 48)
+        private const val PATHS = 201
+        private const val STEP = Pace.HOUR / 4
+
+        @JvmStatic
+        fun make(p: Pace, pred: Array<out DoubleArray?>?): Projection =
+            Projection(p).apply { project(p, pred) }
+
+        private fun valid(q: DoubleArray): Boolean = q.size == 3 && q[0] >= 0 &&
+            q[0] <= q[1] && q[1] <= q[2] && q[2].isFinite()
+
+        private fun traces(p: Pace, days: List<Pace.Window>, duration: Long): Array<Trace> =
+            Array(days.size) { Trace(p, days[it], duration) }
+
+        private fun median(sorted: DoubleArray): Double =
+            (sorted[sorted.size / 2] + sorted[sorted.lastIndex / 2]) / 2
+
+        // Uma rajada isolada não seleciona a própria previsão. Só restringir a
+        // mediana a inícios semelhantes se o ritmo durou duas horas seguidas.
+        private fun similarStarts(p: Pace, blocks: List<Pace.Window>): BooleanArray {
+            val similar = BooleanArray(blocks.size)
+            val now = p.span(p.t - Pace.HOUR, p.t)
+            val prior = p.span(p.t - 2 * Pace.HOUR, p.t - Pace.HOUR)
+            if (!(now > 0 && prior >= now / 2 && prior <= now * 2)) return similar
+            for (i in blocks.indices) {
+                val a = blocks[i].start
+                val first = p.span(a, a + Pace.HOUR)
+                similar[i] = first >= now / 2 && first <= now * 2
+            }
+            return similar
+        }
+    }
+
+    private fun project(p: Pace, pred: Array<out DoubleArray?>?) {
+        if (origin == 0L) return
+        if (p.reset <= origin || p.reset - origin > Pace.WEEK) {
+            basis = "Renovação não confirmada"
+            return
+        }
+        // Congelar a referência antes do ciclo que ela vai ajudar a comparar.
+        if (p.cycleStart > 0 && origin - p.cycleStart <= Pace.WEEK) {
+            extend(p, p.cycleStart, DoubleArray(3), reference = true)
+        }
+        if (p.left <= 0) {
+            riskAt = origin
+            basis = "Sem saldo na última leitura"
+            return
+        }
+        if (usual.isEmpty()) earlyHabit(p)
+        var start = origin
+        var base = DoubleArray(3)
+        for (i in HOURS.indices) {
+            val end = origin + HOURS[i] * Pace.HOUR
+            if (end > p.reset) break
+            val q = pred?.getOrNull(i) ?: continue
+            if (!valid(q)) continue
+            // Horizontes independentes podem divergir. Manter a âncora mais
+            // próxima e não permitir que o consumo acumulado diminua.
+            val target = DoubleArray(3) { maxOf(base[it], q[it]) }
+            connect(p, start, end, base, target)
+            base = target
+            start = end
+        }
+        if (start < p.reset) extend(p, start, base, reference = false)
+        if (future.isEmpty()) {
+            earlyForecast(p)
+        } else {
+            basis = when {
+                p.reset !in future -> "Histórico insuficiente até a renovação"
+                start == origin && origin - p.begin < 6 * Pace.HOUR -> "Horários semelhantes · ritmo recente incompleto"
+                start == origin -> "Dias semelhantes · faixa experimental"
+                start < p.reset -> "Após ${(start - origin) / Pace.HOUR} h, dias semelhantes · faixa experimental"
+                else -> "Faixa experimental · sem garantia"
+            }
+        }
+        riskAt = crossing(p.left)
+    }
+
+    // Entre totais conhecidos, seguir a fração da demanda histórica ponderada
+    // até cada horário. Sem perfil, manter apenas o ponto com suporte.
+    private fun connect(p: Pace, a: Long, b: Long, low: DoubleArray, high: DoubleArray) {
+        val days = p.windows(a, b - a, origin, a == origin)
+        val total = days.sumOf { it.weight * it.total }
+        if (days.size >= 5 && total > 0) {
+            val traces = traces(p, days, b - a)
+            for (at in a + STEP until b step STEP) {
+                val part = traces.sumOf { it.day.weight * it.at(at - a) }
+                val fraction = minOf(1.0, part / total)
+                future[at] = DoubleArray(3) { low[it] + fraction * (high[it] - low[it]) }
+            }
+        }
+        future[b] = high
+    }
+
+    // Uma passagem por janela validada. Não antecipar leituras nem repartir
+    // linearmente um delta horário ao avançar até uma fração da hora.
+    private class Trace(p: Pace, val day: Pace.Window, duration: Long) {
+        private val readings = p.used.subMap(day.start, false, day.start + duration, true).entries.iterator()
+        private var next = if (readings.hasNext()) readings.next() else null
+        private var value = 0.0
+
+        fun at(elapsed: Long): Double {
+            while (true) {
+                val reading = next ?: break
+                if (reading.key > day.start + elapsed) break
+                value = reading.value - day.initial
+                next = if (readings.hasNext()) readings.next() else null
+            }
+            return value
+        }
+    }
+
+    // Sem referência anterior ao ciclo, comparar a partir do saldo medido.
+    // Exigir exemplos completos de 24 h mesmo que a renovação venha antes.
+    private fun earlyHabit(p: Pace) {
+        val days = p.windows(origin, Pace.DAY, origin, false)
+        if (days.size < 2) return
+        val traces = traces(p, days, Pace.DAY)
+        val values = DoubleArray(traces.size)
+        usualProvisional = true
+        usual[origin] = p.left
+        val end = minOf(origin + Pace.DAY, p.reset)
+        var at = origin
+        while (at < end) {
+            at = minOf(end, at + Pace.HOUR)
+            for (i in traces.indices) values[i] = traces[i].at(at - origin)
+            values.sort()
+            usual[at] = maxOf(0.0, p.left - median(values))
+        }
+    }
+
+    // Início sem histórico: repetir trajetórias observadas, sem extrapolar
+    // uma taxa curta até a renovação. Com até oito trajetórias, os extremos
+    // são P10/P90 empíricos; coincidência não implica faixa calibrada.
+    private fun earlyForecast(p: Pace) {
+        if (p.reset - origin < STEP) return
+        for (hours in intArrayOf(6, 3, 1)) {
+            val duration = hours * Pace.HOUR
+            val blocks = p.recentBlocks(duration)
+            if (blocks.size < 3 || blocks.count { it.total > 0 } < 2) continue
+            // Períodos no mesmo horário só refinam um horizonte já sustentado.
+            val recent = blocks.size
+            for (day in p.windows(origin, duration, origin, false)) {
+                if (blocks.size >= 8 || blocks.size == recent + 3) break
+                if (day.start + duration > blocks[recent - 1].start) continue
+                blocks.add(day)
+            }
+            val similar = similarStarts(p, blocks)
+            val matched = DoubleArray(similar.count { it })
+            val traces = traces(p, blocks, duration)
+            val values = DoubleArray(traces.size)
+            val end = minOf(origin + duration, p.reset)
+            var at = origin
+            while (at < end) {
+                at = minOf(end, at + STEP)
+                var m = 0
+                for (i in traces.indices) {
+                    values[i] = traces[i].at(at - origin)
+                    if (similar[i]) matched[m++] = values[i]
+                }
+                values.sort()
+                matched.sort()
+                val center = median(if (matched.size >= 2) matched else values)
+                future[at] = doubleArrayOf(values.first(), center, values.last())
+            }
+            provisional = true
+            provisionalSource = "projection-v210:recent-${hours}h"
+            basis = "Provisória · ${blocks.size} períodos de $hours h · sem garantia"
+            return
+        }
+    }
+
+    // Repetir blocos diários inteiros. Estratificar cada sorteio, permutar
+    // entre dias e calcular quantis dos totais de trajetórias, não das horas.
+    private fun extend(p: Pace, start: Long, base: DoubleArray, reference: Boolean) {
+        val cutoff = if (reference) p.cycleStart else origin
+        // A troca pode ter ocorrido entre leituras. Congelar a referência no
+        // primeiro saldo medido, nunca em um crédito presumido de 100%.
+        val referenceBalance = if (reference) 100.0 - p.used.getValue(start) else 0.0
+        val rng = Random(0L)
+        val order = IntArray(PATHS) { it }
+        val sample = DoubleArray(PATHS)
+        val prior = DoubleArray(PATHS) { i ->
+            // A distribuição inicial só tem três pontos. Não inventar caudas.
+            val rank = ((i - 20) / 80.0).coerceIn(0.0, 2.0)
+            val j = if (rank < 1) 0 else 1
+            base[j] + (rank - j) * (base[j + 1] - base[j])
+        }
+        for (a in start until p.reset step Pace.DAY) {
+            val end = minOf(p.reset, a + Pace.DAY)
+            val days = p.windows(a, end - a, cutoff, !reference && a == origin)
+            if (days.size < 5) return
+            if (reference && a == start) usual[start] = referenceBalance
+            val draw = IntArray(PATHS)
+            val increments = DoubleArray(days.size)
+            val weight = days.sumOf { it.weight }
+            var k = 0
+            var cumulative = days[0].weight
+            for (i in draw.indices) {
+                while (cumulative < weight * (i + 0.5) / PATHS) cumulative += days[++k].weight
+                val swap = rng.nextInt(i + 1)
+                draw[i] = draw[swap]
+                draw[swap] = k
+            }
+            val traces = traces(p, days, end - a)
+            val step = if (reference) Pace.HOUR else STEP
+            var at = a
+            while (at < end) {
+                val next = minOf(end, a + ((at - a) / step + 1) * step)
+                at = if (reference && at < origin && origin < next) origin else next
+                for (i in traces.indices) increments[i] = traces[i].at(at - a)
+                for (i in sample.indices) {
+                    sample[i] = prior[i] + increments[draw[i]]
+                    if (at == end) prior[i] = sample[i]
+                }
+                // Atualizar só a ordem dos índices para preservar a identidade
+                // de cada trajetória do primeiro ao último bloco.
+                for (i in 1 until PATHS) {
+                    val path = order[i]
+                    var j = i
+                    while (j > 0 && sample[order[j - 1]] > sample[path]) {
+                        order[j] = order[j - 1]
+                        j--
+                    }
+                    order[j] = path
+                }
+                val center = sample[order[100]]
+                if (reference) usual[at] = maxOf(0.0, referenceBalance - center)
+                else future[at] = doubleArrayOf(sample[order[20]], center, sample[order[180]])
+            }
+        }
+    }
+
+    private fun crossing(balance: Double): Long {
+        // Primeiro cruzamento com suporte, sem interpolar pontos ausentes.
+        for ((at, q) in future) if (q[2] >= balance) return at
+        return 0L
+    }
+}

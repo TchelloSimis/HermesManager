@@ -1,0 +1,399 @@
+package br.com.tchello.pace;
+
+import static org.junit.Assert.*;
+import static br.com.tchello.pace.PaceFixture.*;
+import android.app.AlertDialog;
+import org.json.JSONObject;
+import android.content.*;
+import android.graphics.*;
+import android.view.*;
+import android.widget.*;
+import java.util.*;
+import java.io.*;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=35)
+@LooperMode(LooperMode.Mode.PAUSED)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
+public class NativeRender {
+    PaceFixture a;
+    String profile;
+    ActivityController<PaceFixture> controller;
+    @After public void close(){
+        try{if(controller!=null)controller.close();}
+        finally{
+            if(a!=null && a.s!=null){
+                if(a.s.db.isOpen())a.s.db.close();
+                assertEquals("br.com.tchello.pace.bench",a.getPackageName());
+                assertTrue("dispose synthetic DB before Robolectric resets its directories",a.deleteDatabase("pace"));
+                assertFalse(a.getDatabasePath("pace").exists());
+            }
+        }
+    }
+    static void settle(){org.robolectric.shadows.ShadowLooper.idleMainLooper(860,java.util.concurrent.TimeUnit.MILLISECONDS);}
+    void start(String n,boolean night,boolean violet) throws Exception {
+        // Each profile starts as a fresh user. Robolectric can reuse the app data directory.
+        Context app=RuntimeEnvironment.getApplication();
+        assertEquals("br.com.tchello.pace.bench",app.getPackageName());
+        if(app.getDatabasePath("pace").exists())assertTrue(app.deleteDatabase("pace"));
+        assertTrue(app.getSharedPreferences("link",Context.MODE_PRIVATE).edit().clear().commit());
+        profile=n;int w=Integer.parseInt(n.substring(0,3)),h=w==390?844:720;float font=n.endsWith("large")?1.5f:1f;
+        RuntimeEnvironment.setQualifiers("pt-rBR-w"+w+"dp-h"+h+"dp-port-"+(night?"night":"notnight")+"-mdpi");
+        RuntimeEnvironment.setFontScale(font);
+        Intent intent=new Intent(RuntimeEnvironment.getApplication(),PaceFixture.class).putExtra("violet",violet);
+        controller=Robolectric.buildActivity(PaceFixture.class,intent).setup().visible().windowFocusChanged(true);
+        a=controller.get();assertEquals(font,a.font(),.01);assertEquals(night,a.dark);
+        assertSame("ViewModel must use the current application",app,a.s.app);
+        assertEquals(app.getDatabasePath("pace").getCanonicalPath(),new File(a.s.db.getPath()).getCanonicalPath());
+        assertTrue(a.open);assertEquals(0,a.authAttempts);assertEquals(1,a.refreshes);
+        assertNull(find(a.dock,"Desbloquear"));
+        // Start with no records. Upgrade, an empty authenticated image and a
+        // partial cycle with a single reading must never synthesize previous use.
+        a.s.pruneV2();assertEquals(0,a.count("usage"));assertEquals(0,a.count("ledger"));
+        if(!n.startsWith("motion")){
+            ProviderChecks.run(this);
+            ShortSyncChecks.run(this);
+            WindowShareChecks.run(this);
+            AccuracyChecks.run(this);
+            a.show();settle();write(a.dock,"empty");
+            a.s.merge(PaceFixture.first(BEGIN-11*604800L-1,false));assertEquals(0,a.count("usage"));
+            assertEquals(0,a.s.load().t);assertEquals(0,a.count("ledger"));
+            JSONObject seen=PaceFixture.first(BEGIN-11*604800L-1,true);
+            seen.put("samples",row(row(NOW,62,RESET)));a.s.merge(seen);
+            a.p=a.s.load();assertEquals(1,a.count("usage"));assertEquals(38,a.p.left,.001);assertNull(a.p.context());
+            a.forecast=Projection.make(a.p,new double[3][]);assertTrue(a.forecast.future.isEmpty());
+            a.day=Screen.day(NOW);a.show();settle();
+            Explore firstPlot=a.dock.findViewWithTag("plan-graph");assertNotNull(firstPlot);
+            assertTrue(firstPlot.isShown() && firstPlot.future.isEmpty() && firstPlot.usual.isEmpty());
+            assertTrue(firstPlot.from<=NOW && firstPlot.to==RESET);
+            StringBuilder firstCopy=new StringBuilder();collect(a.body,new ArrayList<>(),firstCopy);
+            assertTrue(firstCopy.toString(),firstCopy.toString().contains("Ideal"));
+            assertFalse(firstCopy.toString().contains("As próximas leituras"));
+            write(a.dock,"first");a.go(1);settle();write(a.dock,"first-day");
+            assertEquals(0,rows().size());assertNull(find(a.body,"Agentes"));a.go(0);settle();
+        }
+        a.seed();a.render(false);settle();capturable(a.getWindow());assertTrue(a.hasWindowFocus());
+    }
+    static void capturable(Window window){assertTrue((window.getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)==0);}
+    static Bitmap draw(View v){
+        assertTrue(v.isAttachedToWindow() && v.isLaidOut() && v.isShown());
+        Bitmap b=Bitmap.createBitmap(v.getWidth(),v.getHeight(),Bitmap.Config.ARGB_8888);v.draw(new Canvas(b));return b;
+    }
+    void write(View v,String name) throws IOException {
+        assertTrue(a.open);capturable(a.getWindow());Bitmap b=draw(v);
+        try(OutputStream out=new FileOutputStream(System.getProperty("pace.motion.dir")+"/"+profile+"-"+name+".png")){assertTrue(b.compress(Bitmap.CompressFormat.PNG,100,out));}finally{b.recycle();}
+    }
+    void frame(String name) throws Exception {
+        settle();int w=Integer.parseInt(profile.substring(0,3));
+        assertTrue(a.hasWindowFocus());assertEquals(w,a.dock.getWidth());assertEquals(w==390?844:720,a.dock.getHeight());
+        assertEquals(38,a.p.left,.01);assertEquals(172800,a.p.reset-a.p.t);write(a.dock,name);
+    }
+    static View find(View v,String key){
+        if(!v.isShown())return null;
+        if(v.isClickable() && (key.contentEquals(String.valueOf(v.getContentDescription())) || (v instanceof TextView && key.contentEquals(((TextView)v).getText()))))return v;
+        if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++){View t=find(g.getChildAt(i),key);if(t!=null)return t;}}
+        return null;
+    }
+    static void press(View v){assertNotNull(v);assertTrue(v.isEnabled() && v.isShown() && v.performClick());settle();}
+    void click(String s){View v=find(a.dock,s);assertNotNull(s,v);press(v);}
+    static void collect(View v,List<View> rows,StringBuilder words){
+        if(!v.isShown())return;
+        if("usage-row".equals(v.getTag()))rows.add(v);
+        if(v instanceof TextView)words.append(((TextView)v).getText()).append('\n');
+        if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++)collect(g.getChildAt(i),rows,words);}
+    }
+    List<View> rows(){
+        ArrayList<View> rows=new ArrayList<>();StringBuilder words=new StringBuilder();collect(a.body,rows,words);
+        assertFalse(words.toString().contains("Simular"));assertFalse(words.toString().contains("Simulação"));
+        for(int i=0;i<ROOTS;i++)assertFalse(words.toString().contains(id(i)));
+        for(View r:rows){
+            assertTrue(r.isClickable());assertFalse(title(r).isEmpty());
+            TextView value=r.findViewWithTag("usage-value");assertNotNull(value);
+            assertTrue(value.getContentDescription().toString().endsWith(" Tokens de saída"));
+            assertFalse(value.getText().toString().contains("%"));
+        }
+        return rows;
+    }
+    static String title(View r){return ((TextView)r.findViewWithTag("usage-title")).getText().toString();}
+    void total(){
+        TextView value=a.body.findViewWithTag("usage-total");assertNotNull(value);
+        String expected=String.format(Main.PT,"%,d Tokens de saída",PaceFixture.expected(a.group,a.hour));
+        assertEquals(expected,value.getContentDescription().toString());
+        System.out.println("usage "+profile+" group="+a.group+" hour="+a.hour+" total="+expected);
+    }
+    void reveal(View item){
+        Rect r=new Rect(0,0,item.getWidth(),item.getHeight());a.scroll.offsetDescendantRectToMyCoords(item,r);
+        a.scroll.scrollTo(0,Math.max(0,r.top-a.dp(12)));settle();
+    }
+    void exposed(View item){
+        Rect r=new Rect();assertTrue(item.isShown() && item.isEnabled() && item.getGlobalVisibleRect(r));
+        assertEquals(item.getWidth(),r.width());assertEquals(item.getHeight(),r.height());
+        int[] xy=new int[2];a.dock.bar.getLocationOnScreen(xy);assertTrue("covered by dock: "+r+" / "+xy[1],r.bottom<=xy[1]);
+    }
+    void floating() throws Exception {
+        // Mark only the scrolling layer. Both capsule corners must show through.
+        int[] bar=new int[2],body=new int[2],root=new int[2];
+        a.dock.bar.getLocationOnScreen(bar);a.body.getLocationOnScreen(body);a.dock.getLocationOnScreen(root);
+        int mark=0xff04fb93;android.graphics.drawable.ColorDrawable ink=new android.graphics.drawable.ColorDrawable(mark);
+        int y=bar[1]-body[1]+a.dp(3);
+        assertTrue(y>0 && y+a.dp(6)<a.body.getHeight());
+        android.graphics.drawable.Drawable previous=a.body.getForeground();a.body.setForeground(ink);
+        Bitmap b=draw(a.dock);
+        try {
+            int left=bar[0]-root[0],width=a.dock.bar.getWidth(),line=bar[1]-root[1]+a.dp(3);
+            for(int x:new int[]{left+a.dp(8),left+width-a.dp(8)})assertEquals("dock corner",mark,b.getPixel(x,line));
+            assertNotEquals(mark,b.getPixel(left+width/2,line));
+        }finally{a.body.setForeground(previous);b.recycle();}
+        frame("floating");
+    }
+    void singleAgent() throws Exception {
+        a.s.db.beginTransaction();
+        try {
+            for(String table:new String[]{"ledger","archive"})a.s.db.delete(table,"a<>?",new String[]{agent(0)});
+            a.group=1;a.show();settle();assertEquals(0,a.group);assertNull(find(a.body,"Agentes"));
+            assertEquals(TITLE,title(rows().get(0)));reveal(find(a.body,"Conversas"));frame("single");
+            click("Rotinas");assertEquals(2,a.group);assertEquals(ROUTINE,title(rows().get(0)));
+            click("Modelos");assertEquals(3,a.group);assertTrue(Arrays.asList(MODELS).contains(title(rows().get(0))));
+            click("Conversas");assertEquals(0,a.group);
+        }finally{a.s.db.endTransaction();}
+        a.show();settle();assertNotNull(find(a.body,"Agentes"));
+        System.out.println("Manager "+profile+" single+multi/floating PASS");
+    }
+    void checkList(int count) throws Exception {
+        List<View> list=rows();assertEquals(count,list.size());
+        int end=-1;
+        for(View r:list){assertTrue(r.getHeight()>=a.dp(48));if(end>=0)assertEquals("unexpected spacing between usage rows",end,r.getTop());end=r.getBottom();}
+        View last=list.get(count-1),summary=find(a.body,"Totais do período   ›"),more=find(a.body,"Mostrar mais");
+        assertNotNull(summary);assertTrue(summary.getTop()>=end);
+        if(count<FIRST_ROUTINE){assertNotNull(more);assertEquals(end,more.getTop());assertTrue(more.getBottom()<=summary.getTop());}
+        else assertNull(more);
+        a.scroll.scrollTo(0,a.body.getHeight());settle();exposed(summary);exposed(last);if(more!=null)exposed(more);
+        frame("end"+count);System.out.println("ranking "+profile+" contiguous="+count+" last+actions=visible");
+    }
+    void modal(String name,String mustContain,int action,String label) throws Exception {
+        AlertDialog d=(AlertDialog)a.dialog;assertNotNull(name,d);assertTrue(d.isShowing());capturable(d.getWindow());
+        View body=d.findViewById(android.R.id.content);assertNotNull(body);
+        StringBuilder words=new StringBuilder();collect(body,new ArrayList<>(),words);
+        assertTrue(name+" missing "+mustContain,words.toString().contains(mustContain));
+        assertFalse(words.toString().contains(id(0)));write(body,name);
+        Button button=d.getButton(action);assertEquals(label,button.getText().toString());
+        if(name.equals("confirm")){
+            assertEquals("Autenticar",d.getButton(DialogInterface.BUTTON_POSITIVE).getText().toString());
+            assertTrue(words.toString(),words.toString().contains("O reinício pode interromper a conexão e as tarefas em curso."));
+            assertFalse(words.toString().contains("2 tarefas em andamento"));
+            for(Button b:new Button[]{button,d.getButton(DialogInterface.BUTTON_POSITIVE)}){
+                Rect bounds=new Rect();assertTrue(b.isShown() && b.isEnabled() && b.getGlobalVisibleRect(bounds));
+                assertEquals(b.getWidth(),bounds.width());assertEquals(b.getHeight(),bounds.height());
+            }
+        }
+        press(button);assertFalse(d.isShowing());assertNull(a.dialog);
+    }
+    void tap(String desc,long time){
+        Explore plot=(Explore)find(a.body,desc);assertNotNull(desc,plot);capturable(a.getWindow());draw(plot).recycle();
+        float x=plot.x(time);assertTrue(x>0 && x<plot.getWidth());
+        for(int action:new int[]{0,1}){MotionEvent e=MotionEvent.obtain(0,action*55,action,x,plot.getHeight()/2,0);assertTrue(plot.dispatchTouchEvent(e));e.recycle();}
+        settle();
+    }
+    void bridgeNotice() throws Exception {
+        int reads=a.refreshes;
+        assertNull(a.body.findViewWithTag("bridge-update"));
+        JSONObject reply=new JSONObject().put("service","active").put("enabled",true).put("checked",NOW)
+            .put("work_count",2).put("uptime",97800);
+        a.gatewayResult(true,reply,"",a.epoch);settle();
+        TextView note=a.body.findViewWithTag("bridge-update");assertNotNull(note);exposed(note);
+        assertEquals("Sua ponte não informa a versão. A mais atual é 1.2.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
+        assertFalse(note.isClickable());
+        for(Object version:new Object[]{JSONObject.NULL,"nightly","1.2.0","1.3.0",5}) {
+            a.gatewayResult(true,reply.put("bridge_version",version),"",a.epoch);settle();
+            assertNull(a.body.findViewWithTag("bridge-update"));
+        }
+        a.gatewayResult(true,reply.put("bridge_version","1.1.0"),"",a.epoch);settle();
+        note=a.body.findViewWithTag("bridge-update");assertNotNull(note);exposed(note);
+        assertEquals("Sua versão da ponte é 1.1.0 e a mais atual é 1.2.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
+        frame("bridge-update");
+        a.gatewayResult(false,null,"",a.epoch);settle();assertNull(a.body.findViewWithTag("bridge-update"));
+        android.content.SharedPreferences p=Releases.prefs(a);
+        try {
+            p.edit().putString("source",Releases.slug(a)).putLong("at",NOW).putString("bridge","1.3.0").commit();
+            a.gatewayResult(true,reply.put("bridge_version","1.2.0"),"",a.epoch);settle();
+            note=a.body.findViewWithTag("bridge-update");assertNotNull(note);
+            assertEquals("Sua versão da ponte é 1.2.0 e a mais atual é 1.3.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
+            a.gatewayResult(true,reply.put("bridge_version","v1.1.0"),"",a.epoch);settle();
+            assertEquals("Sua versão da ponte é 1.1.0 e a mais atual é 1.3.0. Peça ao Hermes para atualizá-la.",Releases.bridgeNotice(a));
+            a.gatewayResult(true,reply.put("bridge_version","1.2.0"),"",a.epoch);settle();
+            p.edit().putLong("at",NOW-86400).commit();assertFalse(Releases.bridgeOutdated(a));
+        } finally {p.edit().clear().commit();}
+        a.show();settle();assertTrue(a.canRestart());assertEquals(reads,a.refreshes);assertEquals(0,a.authAttempts);
+    }
+    void route(String n,boolean night,boolean violet) throws Exception {
+        start(n,night,violet);frame("home");FivePanelChecks.run(this);List<View> preview=rows();assertEquals(3,preview.size());
+        assertEquals(TITLE,title(preview.get(0)));assertTrue(title(preview.get(1)).contains("Desktop · Atlas"));
+        try {
+            a.displayTime=NOW+900;Explore live=new Explore(a,null);assertFalse(live.future.isEmpty());
+            for(long time:new long[]{NOW+901,RESET}){
+                a.displayTime=time;Explore expired=new Explore(a,null);assertTrue(expired.future.isEmpty());
+                assertTrue(live.describe(live.future.lastKey()).contains("sem previsão"));
+            }
+        } finally {a.displayTime=NOW;}
+        a.s.db.execSQL("INSERT INTO issued VALUES(?,?,?,?,?,?,?,?,?,?)",new Object[]{NOW-21600,NOW-21580,6,NOW,41,"fixture",0,10,RESET,100-a.p.used.get(NOW-21600)});
+        a.s.db.execSQL("INSERT INTO issued VALUES(?,?,?,?,?,?,?,?,?,?)",new Object[]{NOW-22500,NOW-22480,6,NOW-900,41,"projection-v210:recent-6h",0,10,RESET,100-a.p.used.get(NOW-22500)});
+        a.s.db.execSQL("INSERT INTO issued VALUES(?,?,?,?,?,?,?,?,?,?)",new Object[]{NOW-86400,NOW-86380,24,NOW,99,"fixture",0,10,RESET+604800,80});
+        Screen.forecast(a);settle();capturable(a.dialog.getWindow());View content=a.dialog.findViewById(android.R.id.content);
+        StringBuilder check=new StringBuilder();collect(content,new ArrayList<>(),check);
+        assertTrue(check.toString(),check.toString().contains("6 h · 3,0 p.p. · 1 comparação"));assertFalse(check.toString().contains("24 h · 61"));
+        assertTrue(check.toString(),check.toString().contains("Inicial · 6 h"));
+        write(content,"accuracy");a.dialog.dismiss();settle();
+        a.s.db.execSQL("UPDATE ledger SET pp=CASE WHEN id=? THEN 2.0 ELSE 0.1 END WHERE origin='assinatura'",new Object[]{id(0)});
+        a.s.estimatedLeft=37.8;a.s.estimatedAt=NOW;a.s.estimateStatus="calibrado";
+        a.render(false);settle();StringBuilder amounts=new StringBuilder();collect(a.body,new ArrayList<>(),amounts);
+        assertTrue(amounts.toString(),amounts.toString().contains("Uso estimado do limite semanal"));assertTrue(amounts.toString().contains("37,8%"));
+        frame("estimated");a.s.db.execSQL("UPDATE ledger SET pp=NULL");a.s.estimatedLeft=Double.NaN;a.s.estimatedAt=0;
+        a.render(true);frame("risk");a.render(false);settle();
+        tap("Saldo por instante",MIDNIGHT+43200);
+        assertEquals(0,a.page); assertNull(a.dialog);
+        Explore inspected=a.body.findViewWithTag("plan-graph");
+        assertTrue(inspected.cursor>=0);assertNull(find(a.body,"×"));
+        press(inspected.investigate);
+        assertEquals(1,a.page);assertEquals(DAY,a.day);assertEquals(19,a.p.sum(MIDNIGHT/3600,24),.05);frame("day");
+        click("Dia anterior");assertEquals(DAY-1,a.day);assertTrue(Double.isNaN(a.p.sum(MIDNIGHT/3600-17,1)));frame("partial");click("Dia seguinte");
+        tap("Consumo por hora. Toque para filtrar a atividade.",MIDNIGHT+18*3600+1800);assertEquals(18,a.hour);total();frame("hour");
+        assertNotNull(a.body.findViewWithTag("hour-reading"));
+        assertNotNull(a.body.findViewWithTag("activity-period"));
+        StringBuilder clean=new StringBuilder();collect(a.body,new ArrayList<>(),clean);
+        assertFalse(clean.toString().contains("Registros sem hora"));assertFalse(clean.toString().contains("×"));
+        tap("Consumo por hora. Toque para filtrar a atividade.",MIDNIGHT+18*3600+1800);
+        assertEquals(-1,a.hour);total();
+        click("Dia anterior");click("Dia seguinte");assertEquals(-1,a.hour);total();
+        List<View> first=rows();assertEquals(18,first.size());assertEquals(TITLE,title(first.get(0)));
+        assertTrue(title(first.get(1)).startsWith("Desktop · Atlas · 17:05"));
+        reveal(find(a.body,"Conversas"));frame("chats");press(first.get(0));
+        SheetChecks.run(this);
+        modal("detail","2 delegações confirmadas",DialogInterface.BUTTON_POSITIVE,"Fechar");
+        reveal(first.get(2));floating();checkList(18);click("Mostrar mais");checkList(36);click("Mostrar mais");checkList(45);
+        reveal(find(a.body,"Conversas"));
+        for(int i:new int[]{1,2,3,0}){
+            String tab=new String[]{"Conversas","Agentes","Rotinas","Modelos"}[i];click(tab);assertEquals(i,a.group);total();
+            List<View> list=rows();assertEquals(new int[]{18,5,10,3}[i],list.size());
+            if(i==2)assertEquals(ROUTINE,title(list.get(0)));
+            if(i==1)assertEquals("Aurora",title(list.get(0)));
+            if(i==3)assertTrue(Arrays.asList(MODELS).contains(title(list.get(0))));
+            if(i==0)break;
+            reveal(find(a.body,tab));frame(new String[]{"chats","agents","routines","models"}[i]);
+        }
+        singleAgent();ActivityChecks.run(this);click("Rotinas");click("Gateway");assertEquals(2,a.page);assertTrue(a.canRestart());assertEquals(2,a.workCount);frame("gw");
+        bridgeNotice();
+        int before=a.refreshes;click("Reiniciar Gateway");modal("confirm","2 agentes ativos",DialogInterface.BUTTON_NEGATIVE,"Cancelar");
+        assertTrue(a.job().isEmpty());assertEquals(0,a.authAttempts);assertEquals(before,a.refreshes);assertTrue(a.canRestart());
+        a.disconnected=true;click("Atualizar estado");assertFalse(a.canRestart());assertNull(find(a.body,"Reiniciar Gateway"));frame("offline");
+        click("Ajustes");assertEquals(3,a.page);frame("settings");assertNull(find(a.body,"Bloquear agora"));
+        ReleaseChecks.run(this);
+        int beforeManual=a.refreshes;click("Sincronizar agora");assertEquals(beforeManual+1,a.refreshes);
+        click("Atividade");assertEquals(DAY,a.day);assertEquals(2,a.group);click("Plano semanal");assertEquals(0,a.page);
+        assertNull(find(a.dock,"Bloquear"));assertEquals(0,a.authAttempts);
+        View shown=a.getWindow().getDecorView().findViewById(android.R.id.content);
+        View beforeStop=shown.findViewWithTag("plan-graph");assertNotNull(beforeStop);
+        controller.pause();capturable(a.getWindow());assertTrue(beforeStop.isShown());controller.stop();
+        assertSame(beforeStop,shown.findViewWithTag("plan-graph"));assertEquals(View.VISIBLE,beforeStop.getVisibility());
+        controller.restart().start().resume().visible().windowFocusChanged(true);settle();
+        assertTrue(a.open);assertEquals(0,a.authAttempts);assertNotNull(a.dock.findViewWithTag("plan-graph"));
+        a.disconnected=false;click("Gateway");click("Reiniciar Gateway");
+        press(((AlertDialog)a.dialog).getButton(DialogInterface.BUTTON_POSITIVE));
+        assertEquals(1,a.authAttempts);assertTrue(a.job().isEmpty());
+        a.unauthorized();assertFalse(a.busy);assertTrue(a.job().isEmpty());
+        a.s.pref.edit().putString("job",UUID.randomUUID().toString()).commit();
+        a.unauthorized();assertFalse(a.busy);assertFalse(a.canRestart());
+        int checks=a.refreshes;
+        a.reconcileOnce(a.job(),a.epoch);org.robolectric.shadows.ShadowLooper.idleMainLooper(11000,java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertEquals(checks+1,a.refreshes);assertFalse(a.job().isEmpty());assertEquals(1,a.authAttempts);
+        a.s.pref.edit().remove("job").commit();
+        System.out.println("profile "+profile+" accent="+Integer.toHexString(a.accent)+" night="+night+" font="+a.font()+" ledger="+a.count("ledger")+" labels="+a.count("labels")+" pp=NULL delegated=2 aliases=0 cancel=OK PASS");
+    }
+    void motion(boolean night) throws Exception {
+        start(night?"390dark":"390light",night,false);
+        MotionProbe.run(a);assertEquals(0,a.page);assertTrue(a.open);assertEquals(0,a.authAttempts);
+        sampleTransitions();
+    }
+    long gestureStart;
+    void send(int action,float x,float y){
+        long now=android.os.SystemClock.uptimeMillis();if(action==MotionEvent.ACTION_DOWN)gestureStart=now;
+        MotionEvent event=MotionEvent.obtain(gestureStart,now,action,x,y,0);event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try{assertTrue(a.dock.dispatchTouchEvent(event));}finally{event.recycle();}
+    }
+    void moving(String name,boolean drag) throws Exception {
+        Dock d=a.dock;assertEquals(0,a.page);assertEquals(drag,d.drag);assertTrue(d.active>0 && d.active<1);
+        for(int i=0;i<=1;i++){
+            assertTrue(d.pages[i].isShown());assertEquals((i-d.active)*d.deck.getWidth(),d.pages[i].getTranslationX(),1.5f);
+        }
+        assertTrue(d.tab(0).isSelected());assertTrue(a.hasWindowFocus());write(d,name);
+        System.out.println("root-transition "+profile+" "+name+" active="+d.active+" sourceX="+d.pages[0].getTranslationX()+" targetX="+d.pages[1].getTranslationX()+" arrival="+d.tab(1).phase);
+    }
+    void sampleTransitions() throws Exception {
+        float scale=android.animation.ValueAnimator.getDurationScale();
+        boolean paused=org.robolectric.shadows.ShadowChoreographer.isPaused();
+        java.time.Duration delay=org.robolectric.shadows.ShadowChoreographer.getFrameDelay();
+        try{
+            MotionProbe.scale(1);org.robolectric.shadows.ShadowChoreographer.setPaused(true);
+            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
+            a.render(false);MotionProbe.tick(5);Dock d=a.dock;float w=d.deck.getWidth(),x=.73f*w,y=d.getPaddingTop()+a.dp(48);
+            send(MotionEvent.ACTION_DOWN,x,y);MotionProbe.tick(2);
+            send(MotionEvent.ACTION_MOVE,x-.20f*w,y);MotionProbe.tick(3);moving("drag20",true);
+            send(MotionEvent.ACTION_MOVE,x-.50f*w,y);MotionProbe.tick(3);moving("drag50",true);
+            send(MotionEvent.ACTION_CANCEL,x-.50f*w,y);MotionProbe.tick(40);assertEquals(0f,d.active,0f);assertEquals(0,a.page);
+            float bx=d.bar.getLeft()+d.bar.getPaddingLeft()+1.5f*d.bar.step(),by=d.bar.getY()+d.bar.getHeight()/2f;
+            send(MotionEvent.ACTION_DOWN,bx,by);MotionProbe.tick(1);send(MotionEvent.ACTION_UP,bx,by);
+            for(int k=0;k<16 && d.active<.4f;k++)MotionProbe.tick(1);
+            assertTrue(d.active>=.4f && d.active<.75f && d.tab(1).playing());moving("tabmid",false);
+            MotionProbe.tick(45);assertEquals(1,a.page);assertEquals(1f,d.active,0f);assertTrue(d.tab(1).isSelected());
+            write(d,"tabend");
+        }finally{
+            MotionProbe.scale(scale);org.robolectric.shadows.ShadowChoreographer.setFrameDelay(delay);
+            org.robolectric.shadows.ShadowChoreographer.setPaused(paused);
+        }
+    }
+    // Run the real foreground worker with a delayed transport and controlled Mini.
+    // Time network and provider boundaries separately from SQLite + screen work.
+    static final class HeldStore extends Store {
+        final java.util.concurrent.CountDownLatch started=new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch release=new java.util.concurrent.CountDownLatch(1);
+        int syncs,inferences,loads;
+        HeldStore(Main m){super(m);}
+        @Override public JSONObject call(String op,String job,JSONObject pair)throws Exception {
+            assertEquals("sync",op);assertNull(pair);syncs++;started.countDown();
+            assertTrue(release.await(10,java.util.concurrent.TimeUnit.SECONDS));
+            return new JSONObject().put("unchanged",true).put("more",false);
+        }
+        @Override public Pace load(){loads++;return super.load();}
+        @Override public boolean hasMini(){return true;}
+        @Override public float[][] mini(float[] input){inferences++;return new float[][]{{1,2,4},{6,9,11},{9,17,20}};}
+    }
+    void checkWorker()throws Exception {
+        a.go(0);settle();a.s.db.close();HeldStore fake=new HeldStore(a);a.s=fake;
+        a.p=new Pace();a.forecast=null;a.syncWorker();a.syncWorker();
+        try{
+            assertTrue(fake.started.await(8,java.util.concurrent.TimeUnit.SECONDS));settle();
+            assertTrue(a.busy);assertEquals(1,fake.syncs);assertEquals(NOW,a.p.t);
+            assertNotNull(a.dock.findViewWithTag("plan-graph"));assertEquals(0,fake.inferences);
+        }finally{fake.release.countDown();}
+        a.worker.submit(()->{}).get(12,java.util.concurrent.TimeUnit.SECONDS);settle();
+        assertFalse(a.busy);assertEquals(1,fake.inferences);assertNotNull(a.forecast);
+        Projection held=a.forecast;int before=fake.loads;
+        a.syncWorker();a.worker.submit(()->{}).get(12,java.util.concurrent.TimeUnit.SECONDS);settle();
+        assertEquals(2,fake.syncs);assertEquals(before,fake.loads);assertEquals(1,fake.inferences);
+        assertSame(held,a.forecast);assertFalse(a.busy);assertTrue(a.message.isEmpty());
+        System.out.println("Sync worker PASS: committed chart before network, coalesced taps, skipped repeated load/forecast");
+    }
+    @Test public void light() throws Exception{route("390light",false,false);checkWorker();}
+    @Test public void dark() throws Exception{route("390dark",true,false);}
+    @Test public void narrow() throws Exception{route("320light",false,true);}
+    @Test public void narrowNight() throws Exception{route("320dark",true,true);}
+    @Test public void large() throws Exception{route("320large",false,false);}
+    @Test public void largeNight() throws Exception{route("390large",true,true);}
+    @Test public void motionLight() throws Exception{motion(false);}
+    @Test public void motionDark() throws Exception{motion(true);}
+}

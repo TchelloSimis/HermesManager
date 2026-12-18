@@ -1,35 +1,33 @@
-# Compilar o Android a partir dos fontes
+# Compilar o Android
 
-A variante padrão **não precisa de pesos**. Usa o histórico pessoal quando há dados suficientes. Não precisa de ponte em execução, conta, Gradle, Android Studio nem chave para compilar. Os comandos abaixo partem da raiz, que contém `THIRD_PARTY.md` e `android/{build.sh,build.py,prepare_mini.py,AndroidManifest.xml,src/,res/}`.
+O cliente usa Kotlin 2.0.21, Views, Material Components, AndroidX, coroutines e Gradle Kotlin DSL. Abra `android/` no Android Studio ou use os comandos a seguir na raiz do repositório. Os testes incluem Java para comparar o comportamento com a primeira versão. Python prepara dependências, testa o SQLite e executa a ponte no computador. Não é embarcado no aplicativo.
 
-## Ambiente e dependências
+## Ambiente
 
-Use Linux x86-64, Bash, Python 3.11 ou posterior (biblioteca padrão), JDK 17 e o [Android SDK](https://developer.android.com/tools/sdkmanager) com `platforms;android-36` e `build-tools;36.0.0`. `JAVA_HOME` é a raiz do JDK, `ANDROID_HOME` a do SDK; defina caminhos absolutos. O alvo Java é 11. Se necessário, defina `PYTHON` para o executável Python 3.11+. Não use `sudo`.
+Use JDK 17, Android SDK 36 com Build Tools 34.0.0 (AGP) e 36.0.0 (verificação), Python 3.11+, Linux, Bash e curl. Exporte `JAVA_HOME` e `ANDROID_HOME` com caminhos absolutos. O wrapper fixa Gradle 8.9 e o hash da distribuição. O plugin Android 8.7.3 é anterior à validação oficial com API 36; confira a compilação e os testes ao trocar de SDK.
 
 ```bash
-# Após preparar o SDK e o JDK, confira as ferramentas:
-"$JAVA_HOME/bin/javac" -version
-"$ANDROID_HOME/build-tools/36.0.0/aapt2" version
-# Única etapa de rede do script; requer curl e baixa cerca de 60 MB.
 bash android/build.sh fetch
-```
-
-`fetch` consulta Maven Central e o repositório oficial do ONNX Runtime, valida os SHA-256 fixados em `android/build.py` e não substitui um arquivo divergente. Confira [origens, avisos e hashes](../THIRD_PARTY.md). Para um ambiente isolado, copie apenas `ort.aar`, `LICENSE` e `ThirdPartyNotices.txt` do cache preparado. O caminho padrão é `$HOME/.cache/pace-android/1.32.0`; para mudar, exporte `PACE_DEPS` com o caminho absoluto de uma pasta exclusiva fora do repositório antes dos comandos. Mantenha o cache sob seu controle. Não desative a verificação para contornar erros de rede ou de integridade.
-
-## Verificar e compilar sem rede
-
-```bash
 bash android/build.sh check
 bash android/build.sh build
 ```
 
-`check` verifica as dependências e os recursos, faz o link com AAPT2 e compila os fontes com `javac`. Não roda D8 nem gera APK final. `build` também gera DEX, inclui as bibliotecas ONNX Runtime para `arm64-v8a` e `x86_64`, alinha com `zipalign -P 16`, confere o ZIP e imprime o SHA-256 de `android/out/history-unsigned.apk`. O aplicativo exige Android 11 ou posterior. Cada sucesso substitui a saída da mesma variante; em caso de erro uma saída anterior não é evidência de sucesso.
+`fetch` baixa o AAR do ONNX Runtime e seus avisos de licença. A etapa verifica os hashes e não substitui arquivos divergentes. O diretório padrão é `$HOME/.cache/pace-android/1.32.0`; `PACE_DEPS` permite definir uma pasta privada externa. Use os três arquivos `ort.aar`, `LICENSE` e `ThirdPartyNotices.txt`. O AAR é necessário mesmo se você preferir compilar sem os pesos do modelo.
 
-Mesmo sem o Mini, `Store.java` referencia classes do ONNX Runtime; por isso o AAR continua obrigatório. Na variante sem pesos o app pula a inferência neural e oculta o botão de teste do modelo. As projeções por histórico continuam disponíveis quando há dados suficientes.
+O primeiro build requer rede para o wrapper, plugins, bibliotecas e testes Robolectric. Com os caches completos, `PACE_OFFLINE=1` passa `--offline` para o Gradle. Para os testes offline, indique `MANAGER_ROBO_SDK` com o diretório local da imagem instrumentada correspondente ao SDK 35 de teste. `check` executa os testes e o lint de release. O build sem pesos usa a previsão por histórico e gera `android/out/history-unsigned.apk`.
+
+Após `fetch`, a compilação também pode ser feita diretamente:
+
+```bash
+cd android
+./gradlew testDebugUnitTest lintRelease assembleRelease
+```
+
+As saídas do Gradle ficam em `android/build/outputs/`. O conjunto completo de verificações do repositório, incluindo a ponte, está em [DELIVERY.md](DELIVERY.md).
 
 ## Mini opcional
 
-Não há URL pública confirmada para a conversão usada pelo aplicativo. O modelo oficial em `safetensors` não pode ser renomeado para ONNX. Outra exportação pode mudar os resultados e a identificação da previsão. Sem a conversão exata, use a variante padrão.
+Uma cópia já limpa pode ser extraída de `assets/mini.onnx` do APK oficial depois de conferir a assinatura e os hashes da release. O modelo oficial em `safetensors` não pode ser renomeado para ONNX. Outra exportação pode mudar os resultados e a identificação da previsão. Sem a conversão exata, use a variante padrão.
 
 Se já tiver a conversão de referência de procedência autorizada, prepare uma cópia **fora do repositório**. O original contém caminhos de desenvolvimento em metadados de depuração; não o distribua nem o inclua em APKs. Defina `MINI_ORIGINAL` e `MINI_LIMPO` com caminhos absolutos distintos; o destino deve ser novo. Se recebeu a cópia já limpa por um canal confiável, defina apenas `MINI_LIMPO` e pule a primeira linha.
 

@@ -124,6 +124,20 @@ def info():
         return paired, t.epoch(db), db.execute('select max(t) from samples').fetchone()[0], db.execute('select min(t),min(ok) from coverage').fetchone()
 
 
+def current_short(mode, now):
+    if mode == 'none':
+        return None
+    with contextlib.closing(b.database()) as db:
+        db.execute('pragma query_only=on')
+        db.execute('begin')
+        if not db.execute("select 1 from sqlite_master where type='table' and name='five_hour'").fetchone():
+            return None  # Older installation, before the first collection with this version.
+        row = db.execute('select t,r from five_hour order by t desc limit 1').fetchone()
+        if row and row[0] <= now < row[1] <= row[0]+t.FIVE_HOURS:
+            return row[0]
+        return None
+
+
 def clean_invite(state):
     # Only after a committed pairing. The persisted public key is authoritative.
     if info()[0]:
@@ -139,7 +153,8 @@ def doctor(state):
     print('Fonte compatível • plano:',mode,'• títulos:', 'sim' if titles else 'não')
     print('Vínculo:', 'confirmado' if paired else 'pendente', '• primeira sincronização:', 'sim' if cut else 'pendente')
     def age(ts): return str(int(time.time())-ts)+' s atrás' if ts else 'nenhuma'
-    print('Coleta:',age(at),'• plano:',age(last) if mode!='none' else 'desligado')
+    print('Coleta:',age(at),'• semana:',age(last) if mode!='none' else 'desligada',
+          '• 5 h:',age(current_short(mode,time.time())) if mode!='none' else 'desligada')
     need(ok!=0,'Coleta parcial. Confira se o perfil continua acessível.')
     if not paired:
         for name in ('token','pair.json'): b.private(state/name)
@@ -182,7 +197,8 @@ def report(state):
     except (OSError, ValueError, EOFError, http.client.HTTPException):
         online = False
     return dict(provider=mode, titles=titles, paired=bool(paired), synced=bool(cut),
-                collection=collection, plan_sample=bool(last), tls=online)
+                collection=collection, plan_sample=bool(last), tls=online,
+                five_hour_sample=current_short(mode,now) is not None)
 
 
 def serve(state,restart):

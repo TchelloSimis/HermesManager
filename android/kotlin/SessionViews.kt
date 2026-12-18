@@ -1,0 +1,131 @@
+package br.com.tchello.pace
+
+import android.animation.ValueAnimator
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/** Native layouts shared by the session summary and its drill-downs. */
+object SessionViews {
+    @JvmStatic fun action(target: View) {
+        target.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(v: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(v, info)
+                info.className = Button::class.java.name
+            }
+        }
+    }
+
+    class Fold(a: Main) : View(a) {
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            color = a.fg
+            strokeWidth = a.dp(2).toFloat()
+        }
+
+        init {
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val x = width / 2f
+            val y = height / 2f
+            val r = width / 4f
+            canvas.drawLine(x - r, y - r / 2, x, y + r / 2, stroke)
+            canvas.drawLine(x, y + r / 2, x + r, y - r / 2, stroke)
+        }
+
+        fun expanded(button: View, open: Boolean) {
+            button.stateDescription = if (open) "Expandido" else "Recolhido"
+            animate().cancel()
+            val angle = if (open) 180f else 0f
+            if (isLaidOut && ValueAnimator.areAnimatorsEnabled()) {
+                animate().rotation(angle).setDuration(180).start()
+            } else rotation = angle
+        }
+    }
+
+    private fun TextView.textWidth() = paint.measureText(text.toString())
+
+    // Measure at the actual font scale and final weights. Stack rather than truncate.
+    @JvmStatic fun pair(a: Main, label: TextView, value: TextView): LinearLayout {
+        val line = object : LinearLayout(a) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+                val stack = label.textWidth() + value.textWidth() + a.dp(14) > available
+                orientation = if (stack) VERTICAL else HORIZONTAL
+                value.gravity = (if (stack) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }
+        line.isScreenReaderFocusable = true
+        line.isBaselineAligned = false
+        line.gravity = Gravity.CENTER_VERTICAL
+        line.addView(label, WRAP_CONTENT, WRAP_CONTENT)
+        line.addView(value, MATCH_PARENT, WRAP_CONTENT)
+        return line
+    }
+
+    @JvmStatic fun switcher(a: Main, left: TextView, right: TextView): LinearLayout {
+        val options = arrayOf(left, right)
+        val group = object : LinearLayout(a) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val room = MeasureSpec.getSize(widthMeasureSpec) - a.dp(40)
+                val stack = left.textWidth() + right.textWidth() > room
+                val equal = 2 * maxOf(left.textWidth(), right.textWidth()) <= room
+                orientation = if (stack) VERTICAL else HORIZONTAL
+                for (option in options) {
+                    val params = option.layoutParams as LinearLayout.LayoutParams
+                    params.width = if (stack) MATCH_PARENT else 0
+                    params.weight = when {
+                        stack -> 0f
+                        equal -> 1f
+                        else -> option.textWidth() + a.dp(20)
+                    }
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }
+        group.isBaselineAligned = false
+        for (option in options) {
+            option.gravity = Gravity.CENTER
+            action(option)
+            group.addView(option, MATCH_PARENT, WRAP_CONTENT)
+        }
+        return group
+    }
+
+    @JvmStatic fun surface(a: Main, color: Int, first: Boolean, last: Boolean): GradientDrawable {
+        val top = a.dp(if (first) 20 else 4).toFloat()
+        val base = a.dp(if (last) 20 else 4).toFloat()
+        return a.shape(color, 4).apply {
+            cornerRadii = floatArrayOf(top, top, top, top, base, base, base, base)
+        }
+    }
+
+    // Fraction of the displayed session total, not a second plan percentage.
+    @JvmStatic fun bar(a: Main, value: Double, max: Double): View = object : View(a) {
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init {
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            if (!(value > 0 && max > 0)) return
+            fill.color = a.accent
+            val end = (width * (value / max).coerceAtMost(1.0)).toFloat()
+            val r = height / 2f
+            canvas.drawRoundRect(0f, 0f, end, height.toFloat(), r, r, fill)
+        }
+    }
+}

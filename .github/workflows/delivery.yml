@@ -22,7 +22,7 @@ jobs:
   verify:
     name: Android, ponte e kit
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,9 +37,10 @@ jobs:
       - name: Dependências verificadas
         run: |
           python3 -m pip install --only-binary=:all: -r bridge/requirements.txt
-          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/d8" || ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]]; then
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          if [[ ! -x "$ANDROID_HOME/build-tools/34.0.0/d8" || ! -x "$ANDROID_HOME/build-tools/36.0.0/d8" || ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;34.0.0' 'build-tools;36.0.0'
           fi
+          printf '%s  %s\n' 498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80fc80e134484f17 android/gradle/wrapper/gradle-wrapper.jar | sha256sum -c -
           bash android/build.sh fetch
       - name: Testes, manifesto e kit do agente
         run: bash tools/check.sh

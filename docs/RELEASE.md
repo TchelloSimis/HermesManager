@@ -1,20 +1,18 @@
-# Hermes Manager 1.0.0
+# Hermes Manager 1.2.1
 
-Primeira versão pública. O APK assinado inclui o Chronos-3 Mini e exige Android 11 ou superior. O código interno do Android (`versionCode 15`) é maior que o das prévias privadas. Quem instalou a prévia 2.3.0-rc2 precisa baixar a versão 1.0.0 manualmente: o verificador antigo compara os nomes e não percebe a mudança de numeração. Instale por cima da prévia assinada pelo mesmo distribuidor, sem apagar os dados ou refazer o vínculo.
+Bridge: 1.2.0
 
-Para uma instalação nova, use o **APK no telefone** e o **ZIP de fontes no Hermes do computador**. [Configuração assistida](AGENTE.md) · [Instalação manual](SETUP.md).
+O aplicativo Android continua usando `br.com.tchello.pace` e agora usa `versionCode 18`. Instale por cima da versão anterior assinada pelo mesmo distribuidor. Não desinstale o app, não apague seus dados e não refaça o vínculo.
 
-### Destaques
+### O que mudou
 
-- O Hermes pode preparar a ponte no seu computador a partir do pacote verificado. A tela de vínculo copia um pedido para o agente. A aprovação da instalação e o transporte do convite são seus.
-- O modo Claude pode estimar a parcela da franquia usada por sessão. Os preços de referência servem de pesos, não de cobrança. A escala é aprendida no próprio ambiente e requer validação. Veja [método e limitações](../bridge/PROVIDERS.md).
-- [Ajustes → Atualizações](UPDATES.md) compara a versão instalada à última versão estável publicada no GitHub. Não instala APKs.
+- **Gráficos:** use a pinça para ampliar e arraste para percorrer o tempo. Um toque seleciona um ponto sem abrir outra tela. Dois toques restauram a escala.
+- **Atividade:** a data fica entre as setas. Toque nela para mudar de período. Toque de novo na hora selecionada para voltar ao dia inteiro. O filtro de origem só aparece quando muda o resultado.
+- **Conversas:** abra a ficha em qualquer janela para comparar o principal e os subagentes identificados, sem somar duas vezes o mesmo uso. As [estimativas por janela](ATTRIBUTION.md) são independentes; na falta de atribuição, consulte os contadores.
+- **Renovações:** o app separa os trechos antes e depois de uma recuperação de saldo. Não compra, ativa ou consome créditos. [Critérios](RESETS.md).
+- **Gateway:** o aviso de atualização compara a versão instalada da ponte com a mais atual. Pontes antigas sem número de versão são identificadas sem inventar um número. [Como funciona](UPDATES.md).
 
-### Outras mudanças
-
-- Detalhe de sessão com resumo, consulta dos intervalos e apelido local.
-- Calendário com escala ligada à paleta e borda pontilhada nos dias parciais. Gráfico por hora acompanha a métrica e os filtros da lista.
-- Pareamento com computador próprio, escolha do provedor no setup e modo de atividade sem assinatura. A integração experimental com Claude Code depende de leituras semanais que o próprio cliente fornece; não é uma API de faturamento.
+Aparelhos vinculados continuam aceitando imagens V2 anteriores. O detalhe por subagente e as novas leituras de 5 horas dependem de uma ponte compatível. O instalador não substitui automaticamente instalações existentes.
 
 ### Limites conhecidos
 

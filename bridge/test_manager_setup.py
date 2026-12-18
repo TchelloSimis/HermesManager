@@ -41,6 +41,22 @@ class Setup(unittest.TestCase):
         m.prepare(self.state,self.home,self.host,provider,False)
         return json.loads((self.state/'pair.json').read_text())
 
+    def test_short_only_status(self):
+        self.init()
+        with mock.patch.object(m, 'probe', return_value=False):
+            self.assertFalse(m.report(self.state)['five_hour_sample'])
+            now = int(time.time())
+            with contextlib.closing(m.b.database()) as db, db:
+                db.execute('insert into five_hour values(?,?,?)',(now, 44.2, now+3600))
+            result = m.report(self.state)
+            self.assertTrue(result['five_hour_sample'])
+            self.assertFalse(result['plan_sample'])
+            m.doctor(self.state)
+            self.assertIn('semana: nenhuma', self.output.getvalue())
+            self.assertIn('5 h:', self.output.getvalue())
+            with mock.patch.object(time, 'time', return_value=now+3600):
+                self.assertFalse(m.report(self.state)['five_hour_sample'])
+
     def test_refusals(self):
         for value in ['127.0.0.1','0.0.0.0','192.168.1.8','100.128.1.5','::']:
             with self.assertRaises(m.Stop):m.address(value)

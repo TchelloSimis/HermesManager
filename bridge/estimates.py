@@ -1,7 +1,9 @@
-"""Claude v1: retrospective, causal by block. No account access or model-based routing."""
+"""Claude weekly v1 and read-only interval estimates. No account access."""
+import sqlite3
 from bisect import bisect_left
 from collections import deque
 from dataclasses import dataclass, field
+from itertools import chain
 from math import fsum
 
 
@@ -293,6 +295,286 @@ def update(c,epoch,stamp):
             return meta
         c.executemany('update ledger set pp=? where rowid=? and origin=\'assinatura\'',_infer(blocks,meta,stamp))
     return meta
+
+
+# Separate from Claude weekly: never persist a fit or mutate ledger.pp. All
+# inputs, including the private row keys, belong to the caller's read snapshot.
+
+def _dot(a, b):
+    return fsum(x*y for x,y in zip(a,b))
+
+
+def _regression(train):
+    """Least squares through zero, one cost or up to four counter columns.
+
+    Exact fixed ratios identify only a *bundle*, never independent prices.
+    Remember the constraints for prediction. Reject all other ill-conditioned
+    systems and non-positive coefficients rather than inventing weights.
+    """
+    xs, ys = zip(*train)
+    columns = list(zip(*xs))
+    basis, constraints = [], []
+    for i, col in enumerate(columns):
+        peak = max(col)
+        if not peak:
+            constraints.append((i, 1, i, 0))  # must remain zero
+            continue
+        for j in basis:
+            ref = max(columns[j])
+            if all(x*ref == z*peak for x,z in zip(col, columns[j])):
+                constraints.append((i, ref, j, peak))
+                break
+        else:
+            basis.append(i)
+    if not basis or len(train) < 2*len(basis):
+        return None
+    # Normalize only to condition the small normal equations. A single
+    # predictor uses the same sum(x*y)/sum(x*x) as the weekly estimator.
+    norms = [max(columns[i]) if len(basis)>1 else 1 for i in basis]
+    scaled = [[x/n for x in columns[i]] for i,n in zip(basis,norms)]
+    matrix = [[_dot(x,z) for z in scaled]+[_dot(x,ys)] for x in scaled]
+    for i, pivot in enumerate(matrix):
+        if pivot[i] <= 0 or (len(basis)>1 and pivot[i] < 1e-6):
+            return None
+        matrix[i] = [v/pivot[i] for v in pivot]
+        for j, row in enumerate(matrix):
+            if i != j:
+                matrix[j] = [v-row[i]*z for v,z in zip(row, matrix[i])]
+    rates = [row[-1]/n for row,n in zip(matrix,norms)]
+    if min(rates) <= 0:
+        return None
+
+    def predict(x):
+        if any(x[i]*a != x[j]*b for i,a,j,b in constraints):
+            return None
+        return _dot(rates, (x[i] for i in basis))
+    return predict
+
+
+def _agrees(predicted, actual):
+    return (predicted is not None and predicted > 0 and actual > 0
+            and abs(predicted-actual) <= min(1, actual/4)+1e-9)
+
+
+class _Trial:
+    """Frozen training prefix, subsequent isolated checks, then publication."""
+    def __init__(self):
+        self.train = deque(maxlen=48)
+        self.predict = None
+        self.checks = deque(maxlen=6)
+
+    def ready(self):
+        if len(self.checks)<3 or fsum(y for _,y in self.checks)<2:
+            return False
+        if len({p for p,_ in self.checks})<2 or len({y for _,y in self.checks})<2:
+            return False
+        mean = fsum(y for _,y in self.train)/len(self.train)
+        error = fsum(abs(p-y) for p,y in self.checks)
+        return (error+1e-9 < fsum(abs(mean-y) for _,y in self.checks)
+                and error < fsum(y for _,y in self.checks))
+
+    def observe(self, x, y):
+        if self.predict is None:
+            self.train.append((x,y))
+            if len(self.train)>=6 and fsum(v for _,v in self.train)>=6:
+                self.predict = _regression(self.train)
+            return None
+        predicted = self.predict(x)
+        if not _agrees(predicted, y):
+            # Neither absorb an unexplained jump nor reuse it as training.
+            self.train.clear()
+            self.checks.clear()
+            self.predict = None
+            return None
+        publish = self.ready()
+        self.checks.append((predicted,y))
+        return predicted if publish else None
+
+
+def _features(row, claude, ttl):
+    _, _, _, _, _, origin, provider, model, operation, route, calls, inp, outp, rd, wr, reason, raw = row
+    if origin != 'assinatura' or not isinstance(route,str) or not route:
+        return None
+    if claude:
+        if provider != 'anthropic' or model != raw:
+            return None
+        cost = _cost(raw, inp, rd, outp, wr, calls=calls, reason=reason, ttl=ttl)
+        return ('claude', (cost,)) if cost else None
+    # The private route includes session and first_seen. It is not a
+    # reusable model identifier. Keep operation and public model distinct.
+    import telemetry
+    if (provider != 'openai-codex' or not isinstance(model, str) or model=='outro'
+            or not model.startswith(('gpt-', 'openai/gpt-', 'o')) or telemetry.label(model) != model
+            or operation not in ('principal','voice_chat',*telemetry.AUX)
+            or any(type(v) is not int or v<0 for v in (calls,inp,outp,rd,wr,reason))
+            or not calls or reason>outp or not (inp or outp or rd or wr)):
+        return None
+    return ((model,operation), (inp,outp,rd,wr))  # reasoning is already in output
+
+
+def _evidence(c, claude, low, high):
+    native = 'anthropic' if claude else 'openai-codex'
+    others = {'openai-codex','openai','openrouter','kimi-coding','kimi-for-coding','anthropic'}-{native}
+    proof = ('left join claude_rows p on p.id=l.rowid and p.route=l.route and p.first_at=l.first_at'
+             if claude else '')
+    raw = 'p.model' if claude else 'null'
+    ledger = c.execute(f'''select l.first_at,l.last_at,l.rowid,l.a,l.id,l.origin,l.provider,l.model,
+        l.operation,l.route,l.calls,l.inp,l.outp,l.rd,l.wr,l.reason,{raw}
+        from ledger l {proof} where l.last_at>? and l.first_at<=?
+        order by l.first_at,l.rowid''', (low,high))
+    sql = 'select t,a,id from archive where n>0 and t>?1 and t<=?2'
+    if claude:
+        sql += ' union all select t,null,null from claude_gaps where t>?1 and t<=?2'
+    activity = c.execute(sql+' order by 1', (low,high))
+    row, event = next(ledger,None), next(activity,None)
+    ttl = policy(c)[1] if claude else None
+    until = low
+
+    def take(left, right, valid):
+        nonlocal row, event, until
+        jobs, owners = [], set()
+        conflict = not valid or until>left
+        while row and row[0]<=right:
+            current, row = row, next(ledger,None)
+            first,last,key,agent,sid,origin,provider = current[:7]
+            if len(owners)>=2048 or len(jobs)>=2048:
+                conflict = True
+            if origin=='outro provedor' and provider in others:
+                if not conflict and left<first<=last<=right:
+                    owners.add((agent,sid))
+                continue
+            # A cumulative row taints *every* interval it touches, even if
+            # the first overlap was a reset or an unobserved gap.
+            until = max(until,last)
+            if not left<first<=last<=right or not sid or not agent:
+                conflict = True
+            if not conflict:
+                feature = _features(current, claude, ttl)
+                if not feature:
+                    conflict = True
+                else:
+                    owners.add((agent,sid))
+                    jobs.append((key,*feature))
+        while event and event[0]<=right:
+            if not event[2] or (event[1],event[2]) not in owners:
+                conflict = True
+            event = next(activity,None)
+        return None if conflict else jobs
+    return take
+
+
+def _window_shares(c, provider, epoch, stamp, short):
+    import telemetry
+    claude = provider=='anthropic'
+    if (c.execute("select v from pace_meta where k='provider'").fetchone() != (provider,)
+            or not c.execute('select count(*)>0 and min(ok is 1 and t is ?) from coverage', (stamp,)).fetchone()[0]
+            or c.execute('select 1 from reconciliation where ambiguous>0 limit 1').fetchone()):
+        return {}
+    if short:
+        # A current renewal implies t > stamp-5h. Tightening the lower
+        # bound therefore selects identical current slots without fetching
+        # the whole 70-day extension a second time.
+        cut = max(epoch, stamp-telemetry.FIVE_HOURS)
+        rows = telemetry.five_extension(c,provider,cut,stamp).get('five_hour', [])
+        if not rows or stamp>=rows[-1][2] or stamp-rows[-1][0]>_GAP or rows[-1][1]>=100:
+            return {}
+        start = len(rows)-1
+        while start and rows[start-1][2]==rows[start][2] and rows[start-1][1]<=rows[start][1]:
+            start -= 1
+        rows = rows[start:]
+        if len(rows)<11:
+            return {}
+        high = rows[-1][0]
+    else:
+        low = max(epoch+1, stamp-90*86400)
+        cursor = c.execute('select t,u,r from samples where t between ? and ? order by t', (low,stamp))
+        prefix = cursor.fetchmany(11)
+        if len(prefix)<11:
+            return {}
+        rows = chain(prefix, cursor)
+        high = stamp
+    # Unknown times cannot be excluded by an interval join. Fail closed
+    # before ordering the evidence, including rows with NULL endpoints.
+    if c.execute('''select 1 from ledger where typeof(first_at)!='integer' or typeof(last_at)!='integer'
+                    or first_at<=0 or first_at>last_at limit 1''').fetchone():
+        return {}
+    readings = iter(rows)
+    prev = next(readings)
+    initial = prev[1]
+    take = _evidence(c,claude,prev[0],high)
+    results, trials = {}, {}
+    attributed = budget = 0.0
+    for current in readings:
+        left,base,renewal = prev
+        right,used,reset = current
+        prev = current
+        same = (type(base) in (float,int) and type(used) in (float,int) and 0<=base<=used<100
+                and type(renewal) is int and type(reset) is int and renewal==reset
+                and right<reset<=left+604800)
+        if not same:
+            attributed = 0.0
+        continuous = (right//300==left//300+1 and 150<=right-left<=450 if short
+                      else 0<right-left<=_GAP)
+        jobs = take(left,right,same and continuous)
+        if jobs is None:
+            trials.clear()
+            continue
+        y = used-base
+        if not jobs or not y:
+            if jobs or y:  # unexplained consumption or unsupported zero
+                trials.clear()
+            continue
+        # Never borrow short-window usage from before the first reading,
+        # across gaps or after the last reading. Reject rather than rescale.
+        budget = min(used-initial, budget+y) if short else used
+        if len(jobs)==1:
+            key, route, x = jobs[0]
+            if route not in trials:
+                if len(trials)>=64:
+                    trials.clear()
+                trials[route] = _Trial()
+            value = trials[route].observe(x,y)
+            if value and base+value<100 and attributed+value<=budget:
+                results[key] = value
+                attributed += value
+            continue
+        # Concurrent work never trains or validates. No normalization to
+        # the measured delta; every participant needs independent support.
+        values = {}
+        for key,route,x in jobs:
+            fit = trials.get(route)
+            if not fit or not fit.ready():
+                break
+            value = fit.predict(x)
+            if not value or value<=0:
+                break
+            values[key] = value
+        else:
+            total = fsum(values.values())
+            if _agrees(total,y) and base+total<100 and attributed+total<=budget:
+                results.update(values)
+                attributed += total
+                continue
+        trials.clear()
+    if short and max(sum(results.values()), fsum(results.values()))>budget:
+        return {}  # guard rounding differences for simultaneous jobs
+    return results
+
+
+def shares(c, provider, epoch, stamp, short: bool) -> dict[int,float]:
+    """Estimated percentage points keyed by private ledger rowid, never a balance."""
+    if (provider not in ('codex','anthropic') or type(short) is not bool
+            or provider=='anthropic' and not short or type(epoch) is not int
+            or type(stamp) is not int or not 0<epoch<stamp):
+        return {}
+    try:
+        return _window_shares(c,provider,epoch,stamp,short)
+    except sqlite3.OperationalError as exc:
+        # Old fixtures may not have all evidence tables. Don't hide other
+        # failures such as an interrupted query or an unreadable database.
+        if str(exc).startswith(('no such table:', 'no such column:')):
+            return {}
+        raise
 
 
 if __name__=='__main__':main()

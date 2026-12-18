@@ -16,6 +16,7 @@ from contextlib import closing
 from unittest.mock import patch
 
 import bridge as b
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
@@ -79,6 +80,37 @@ class Public(unittest.TestCase):
                                 input=data,text=True,capture_output=True,timeout=10)
         self.assertEqual(result.returncode == 0,ok,result.stderr)
         self.assertNotIn('hidden',result.stdout+result.stderr)
+
+    def test_authenticated_bridge_version(self):
+        self.start('codex')
+        with patch.object(b, 'state', return_value=('active','test',0)):
+            result=b.api(self.request('status',''))
+            self.assertEqual(result['bridge_version'], '1.2.0')
+            bad=self.request('status','');bad['sig']=''
+            with self.assertRaises(InvalidSignature):
+                b.api(bad)
+
+    def test_window_shares_on_frozen_pages(self):
+        self.start('codex')
+        b.collect(b.sources())
+        with closing(b.database()) as c, c:
+            c.execute("update ledger set origin='assinatura',provider='openai-codex'")
+            c.execute('insert into samples values(?,?,?)',(self.now,2,self.reset))
+            key=c.execute('select rowid from ledger').fetchone()[0]
+            with patch.object(b.estimates,'shares',create=True,side_effect=lambda c,p,e,s,short: {key:3.25 if short else 0.75}), \
+                 patch.object(b.telemetry,'five_extension',return_value={'five_hour':[(self.now-300,0,self.reset),(self.now,4,self.reset)]}), \
+                 patch.object(b,'PAGE_BYTES',10000000):
+                import gzip
+                _,pages=b.freeze(c,dict(epoch=self.cut,collected=self.now),1)
+                for data in pages.values():
+                    page=json.loads(gzip.decompress(data))
+                    self.assertEqual(len(page['ledger']),len(page['short_pp']))
+                    if page['ledger']:
+                        self.assertEqual(len(page['ledger'][0]),17)
+                        self.assertEqual(page['ledger'][0][16],0.75)
+                        self.assertEqual(page['short_pp'],[3.25])
+                        self.assertNotIn('rowid',page)
+                self.assertIsNone(c.execute('select pp from ledger').fetchone()[0])
 
     def test_tokens_only(self):
         self.start()

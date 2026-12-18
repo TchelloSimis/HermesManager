@@ -1,4 +1,4 @@
-"""Build Android sem Gradle, assinatura ou acesso implícito à rede."""
+"""Download verified ONNX inputs and invoke the Kotlin/Android Gradle build."""
 import argparse
 import hashlib
 import os
@@ -53,87 +53,43 @@ def fetch(cache):
             print(name, expected)
 
 
-def check_zip(path, mini, full=False):
-    with zipfile.ZipFile(path) as z:
-        names = z.namelist()
-        required = {'AndroidManifest.xml', 'resources.arsc', 'res/raw/material_license.txt',
-                    'assets/LICENSE', 'assets/ThirdPartyNotices.txt', 'assets/THIRD_PARTY.md'}
-        if full:
-            required.update(['classes.dex', *LIBS])
-        if len(names) != len(set(names)) or not required.issubset(names) or z.testzip():
-            raise SystemExit('Conteúdo inválido ou incompleto.')
-        model = 'assets/mini.onnx'
-        if (model in names) != bool(mini):
-            raise SystemExit('Variante Mini incorreta.')
-        if mini:
-            with z.open(model) as stream:
-                if z.getinfo(model).compress_type != zipfile.ZIP_STORED or digest(stream) != MINI:
-                    raise SystemExit('Mini alterado ou comprimido.')
-
-
-def add(z, name, data):
-    entry = zipfile.ZipInfo(name)  # data fixa, sem compressão
-    entry.external_attr = 0o100644 << 16
-    z.writestr(entry, data)
-
-
-def build(cache, mini, check, work):
-    sdk = Path(os.environ['ANDROID_HOME'])
-    tools = sdk / 'build-tools/36.0.0'
-    platform = sdk / 'platforms/android-36/android.jar'
-    jdk = Path(os.environ['JAVA_HOME']) / 'bin'
-    os.environ['PATH'] = str(jdk) + os.pathsep + os.environ['PATH']
-    assets, classes, dex = (work / n for n in ('assets', 'classes', 'dex'))
-    for d in (assets, classes, dex):
-        d.mkdir()
+def build(cache, mini, check):
     for name, (_, expected) in FILES.items():
-        src = cache / name
-        if not src.is_file():
-            raise SystemExit(f'Falta {src}. Execute bash android/build.sh fetch.')
-        dest = (work if name == 'ort.aar' else assets) / name
-        shutil.copyfile(src, dest)
-        verify(dest, expected)
-    shutil.copyfile('../THIRD_PARTY.md', assets / 'THIRD_PARTY.md')
+        verify(cache/name, expected)
     verify(Path('res/raw/material_license.txt'), APACHE)
+    verify(Path('gradle/wrapper/gradle-wrapper.jar'), '498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80fc80e134484f17')
+    os.environ['PACE_DEPS'] = str(cache)
+    cmd = ['bash', 'gradlew', '--no-daemon', '--console=plain']
+    if os.environ.get('PACE_OFFLINE') == '1':
+        cmd.append('--offline')
     if mini:
-        shutil.copyfile(mini, assets / 'mini.onnx')
-        verify(assets / 'mini.onnx', MINI)
-    ortjar = work / 'classes.jar'
-    with zipfile.ZipFile(work / 'ort.aar') as aar:
-        ortjar.write_bytes(aar.read('classes.jar'))
-        for lib in LIBS:
-            aar.getinfo('jni/' + lib[4:])
-    base = work / 'resources.zip'
-    run(tools / 'aapt2', 'compile', '--dir', 'res', '-o', work / 'res.zip')
-    run(tools / 'aapt2', 'link', '-0', 'onnx', '-I', platform, '--manifest',
-        'AndroidManifest.xml', '-A', assets, '--java', work, '-o', base, work / 'res.zip')
-    check_zip(base, mini)
-    run(jdk / 'javac', '--release', '11', '-proc:none', '-encoding', 'UTF-8',
-        '-cp', f'{platform}{os.pathsep}{ortjar}', '-d', classes,
-        work / 'br/com/tchello/pace/R.java', *sorted(Path('src').rglob('*.java')))
+        verify(mini, MINI)
+        cmd.append('-Pmini=' + str(mini))
     if check:
-        print('OK: dependências, recursos e javac; sem D8 ou APK final.')
+        run(*cmd, 'testDebugUnitTest', 'lintRelease')
         return
-    mainjar = work / 'main.jar'
-    with zipfile.ZipFile(mainjar, 'w') as jar:
-        for path in sorted(classes.rglob('*.class')):
-            add(jar, path.relative_to(classes).as_posix(), path.read_bytes())
-    run(tools / 'd8', '--release', '--min-api', '30', '--lib', platform,
-        '--output', dex, mainjar, ortjar)
-    with zipfile.ZipFile(base, 'a') as z, zipfile.ZipFile(work / 'ort.aar') as aar:
-        for path in sorted(dex.glob('classes*.dex')):
-            add(z, path.name, path.read_bytes())
-        for lib in LIBS:
-            add(z, lib, aar.read('jni/' + lib[4:]))
-    aligned = work / 'unsigned.apk'
-    run(tools / 'zipalign', '-P', '16', '4', base, aligned)
-    run(tools / 'zipalign', '-c', '-P', '16', '4', aligned)
-    check_zip(aligned, mini, True)
+    run(*cmd, 'assembleRelease')
+    apk, = Path('build/outputs/apk/release').glob('*-unsigned.apk')
+    run(Path(os.environ['ANDROID_HOME']) / 'build-tools/36.0.0/zipalign', '-c', '-P', '16', '4', apk)
+    with zipfile.ZipFile(apk) as z:
+        names = z.namelist()
+        if len(set(names)) != len(names) or z.testzip() or not {'classes.dex','AndroidManifest.xml','resources.arsc',*LIBS} <= set(names):
+            raise ValueError('Invalid APK')
+        for name in ('LICENSE', 'ThirdPartyNotices.txt'):
+            with z.open('assets/' + name) as stream:
+                if digest(stream) != FILES[name][1]:
+                    raise ValueError('Incorrect license')
+        if ('assets/mini.onnx' in names) != bool(mini):
+            raise ValueError('Unexpected variant')
+        if mini:
+            with z.open('assets/mini.onnx') as stream:
+                if digest(stream) != MINI or z.getinfo('assets/mini.onnx').compress_type != zipfile.ZIP_STORED:
+                    raise ValueError('Incorrect model')
     out = Path('out') / ('mini-unsigned.apk' if mini else 'history-unsigned.apk')
     out.parent.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
-        stage = Path(tmp) / out.name
-        shutil.copyfile(aligned, stage)
+    with tempfile.TemporaryDirectory(dir=out.parent) as temp:
+        stage = Path(temp) / 'app.apk'
+        shutil.copyfile(apk, stage)
         stage.replace(out)
     with out.open('rb') as stream:
         print(digest(stream), out.resolve())
@@ -154,8 +110,7 @@ def main():
     for key in ('JAVA_HOME', 'ANDROID_HOME'):
         if not Path(os.environ.get(key, '')).is_absolute():
             parser.error(f'Defina {key} com um caminho absoluto.')
-    with tempfile.TemporaryDirectory(prefix='pace-') as tmp:
-        build(cache, args.mini, args.command == 'check', Path(tmp))
+    build(cache, args.mini, args.command == 'check')
 
 
 if __name__ == '__main__':

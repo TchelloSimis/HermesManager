@@ -10,3 +10,7 @@ __pycache__/
 *.p12
 *.pem
 *.key
+!gradle/wrapper/gradle-wrapper.jar
+/.kotlin/
+/.idea/
+/frames/

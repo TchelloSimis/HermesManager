@@ -71,6 +71,25 @@ class ProjectionTest {
         check(Projection.make(cold,null).future.isEmpty(), "no history or anchors");
     }
 
+    static void earlyReset() {
+        for (int change : new int[]{0, 1, 300, -300}) {
+            Pace p = fixture(63, 4 * DAY + 1300, 91);
+            long at = p.t + 300;
+            double opening = change == 0 ? 3 : 91;
+            p.add(at, opening, p.reset + change);
+            check(p.cycleStart == at && p.context() == null, "restart recent input");
+            Projection f = Projection.make(p, null);
+            check(f.usual.firstKey() == at && f.usual.get(at) == p.left, "habit anchored after early reset");
+            check(!f.future.isEmpty() && f.future.firstKey() > at, "intact analogues survive");
+            for (int i = 1; i <= 24; i++) p.add(at + 900*i, opening + i*.25, p.reset);
+            float[] x = p.context();
+            check(x != null && Float.isNaN(x[329]), "crossing missing from Mini");
+            for (int i = 330; i <= 335; i++) check(x[i] == 1f, "recent demand since restart");
+            check(p.windows(p.t, 24 * HOUR, p.t, true).stream().noneMatch(w -> w.start < at && w.start + DAY >= at),
+                    "no crossing day");
+        }
+    }
+
     public static void main(String[] args) {
         quarters();
         Pace p = fixture(63, 4 * DAY + 1300, 91);
@@ -86,7 +105,12 @@ class ProjectionTest {
         check(partialRisk.future.containsKey(partialRisk.riskAt)
                 && partialRisk.future.get(partialRisk.riskAt)[2] >= 6, "risk on supported grid");
         ordered(f.future);
-        check(f.usual.equals(Projection.make(fixture(63, 4 * DAY + 1300, 13), Q).usual), "habit ignores this cycle");
+        check(f.usual.firstEntry().getValue() == 9, "measured opening balance");
+        Pace revised = fixture(63, 4 * DAY + 1300, 91);
+        revised.add(revised.t + 300, 94, revised.reset);
+        Projection advanced = Projection.make(revised, Q);
+        check(f.usual.entrySet().stream().filter(e -> e.getKey() != p.t)
+                .allMatch(e -> e.getValue().equals(advanced.usual.get(e.getKey()))), "habit frozen after first balance");
         check(Projection.make(fixture(63, 4 * DAY + 1300, 13), Q).riskAt == 0, "safe");
         check(Projection.make(new Pace(), Q).future.isEmpty(), "empty");
         check(Projection.make(fixture(0, DAY, 20), null).future.isEmpty(), "cold start");
@@ -104,6 +128,7 @@ class ProjectionTest {
         for (int i = 0; i < 72; i++) p.add(p.t + 300, i == 71 ? 93 : 91, p.reset);
         float[] x = p.context();
         check(x != null && x[335] == 2 && x[334] == 0, "Mini sees latest partial clock hour");
+        earlyReset();
         p.add(p.t + 901, 95, p.reset);
         check(p.context() == null, "outage invalidates context immediately");
         p.add(p.t + DAY, 35, p.t + WEEK);

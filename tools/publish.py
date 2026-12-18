@@ -56,6 +56,21 @@ def verify(apk, unsigned):
     print('APK, version, signer, model and CI build match')
 
 
+def check_bridge(body):
+    # App releases and bridge releases do not have to advance together.
+    root = Path(__file__).resolve().parents[1]
+    versions = re.findall(r"^BRIDGE_VERSION='([0-9]+\.[0-9]+\.[0-9]+)'$",
+                          (root/'bridge/bridge.py').read_text(), re.M)
+    check(len(versions) == 1, 'Missing bridge version')
+    expected = versions[0]
+    check(re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}', expected)
+          and tuple(map(int,expected.split('.'))) <= tuple(map(int,version()[0].split('.'))), 'Invalid bridge version')
+    check(f'const val BUNDLED_BRIDGE = "{expected}"' in (root/'android/kotlin/Releases.kt').read_text(),
+          'Android bridge baseline differs')
+    check(isinstance(body,str) and [line for line in body.replace('\r\n','\n').split('\n')
+          if line.startswith('Bridge:')] == ['Bridge: ' + expected], 'Release must declare Bridge: ' + expected)
+
+
 def main():
     name, _ = version()
     tag = 'v' + name
@@ -74,6 +89,7 @@ def main():
         check(api('git/ref/tags/' + tag)['object']['sha'] == sha, 'Expected lightweight tag on this commit')
         check(api('git/ref/heads/main')['object']['sha'] == sha, 'Branch moved')
         data = api(release)
+        check_bridge(data.get('body'))
         check(data['draft'] is draft and not data['prerelease'] and data['tag_name'] == tag
               and data['target_commitish'] == sha, 'Not the expected release')
         assets = {a['name']: a for a in data['assets']}

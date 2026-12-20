@@ -235,7 +235,7 @@ public class NativeRender {
         a.show();settle();assertTrue(a.canRestart());assertEquals(reads,a.refreshes);assertEquals(0,a.authAttempts);
     }
     void route(String n,boolean night,boolean violet) throws Exception {
-        start(n,night,violet);frame("home");FivePanelChecks.run(this);List<View> preview=rows();assertEquals(3,preview.size());
+        start(n,night,violet);frame("home");TotalsChecks.run(this,false);FivePanelChecks.run(this);List<View> preview=rows();assertEquals(3,preview.size());
         assertEquals(TITLE,title(preview.get(0)));assertTrue(title(preview.get(1)).contains("Desktop · Atlas"));
         try {
             a.displayTime=NOW+900;Explore live=new Explore(a,null);assertFalse(live.future.isEmpty());
@@ -471,6 +471,7 @@ public class NativeRender {
         write(sheet,"details");a.dialog.dismiss();settle();
         sheet=forecastDialog();assertEquals(summary,sheetText(sheet));a.dialog.dismiss();settle();
     }
+    @Test public void periodTotals() throws Exception { start("390totals",true,true); TotalsChecks.run(this,true); }
     @Test public void apiCost() throws Exception { start("390cost",true,false); ApiCostChecks.run(this); }
     @Test public void light() throws Exception{route("390light",false,false);checkWorker();}
     @Test public void dark() throws Exception{route("390dark",true,false);}

@@ -74,6 +74,16 @@ final class ApiCostChecks {
         press(find(a.body,"Totais do período   ›"));
         View totals=a.dialog.findViewById(android.R.id.content);
         checkCopy(totals,"US$ 0,26");
+        assertNotNull(totals.findViewWithTag("totals-metric"));
+        checkCopy(totals,"US$ 0,09");
+        press(totals.findViewWithTag("totals-input"));
+        press(totals.findViewWithTag("totals-output"));
+        checkCopy(totals,"100.000");checkCopy(totals,"17.000");
+        press(totals.findViewWithTag("totals-metric"));
+        press(totals.findViewWithTag("totals-option-2"));
+        assertEquals("17.000",((TextView)totals.findViewWithTag("totals-amount")).getText().toString());
+        assertEquals(-1,a.metric);assertEquals(-1,a.hour);
+        assertEquals("US$ 0,26",((TextView)a.body.findViewWithTag("usage-total")).getText().toString());
         n.write(totals,"cost-totals");a.dialog.dismiss();settle();
         press(a.body.findViewWithTag("usage-metric"));
         View menu=a.dialog.findViewById(android.R.id.content);

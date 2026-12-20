@@ -14,6 +14,10 @@ Toque na previsão semanal para ver quanto deve restar no horário indicado. A b
 
 A aba **Atividade** reúne todas as origens. Escolha um dia e toque na barra de uma hora para investigar um pico. Abra uma conversa para ver quanto coube a cada participante e quais modelos ele usou.
 
+Em **Totais do período**, o valor em destaque acompanha a métrica da lista. Toque nele para consultar outra métrica sem mudar a ordenação. A média por chamada usa o valor antes do arredondamento. Abra **Tokens de entrada** ou **Tokens de saída** para ver as quantidades exatas.
+
+A entrada total soma os tokens sem cache, os lidos e os gravados em cache. A primeira barra mostra a parcela lida do cache. A segunda mostra quanto da saída foi raciocínio, já incluído no total. Se faltar algum contador necessário, a ficha não calcula a proporção ou a média correspondente.
+
 ### Como as conversas são ordenadas
 
 No modo **Automático**, o app usa o [percentual estimado do plano](docs/ATTRIBUTION.md) quando há estimativas para toda a lista. Caso contrário, compara [quanto os mesmos tokens custariam via API](docs/API_COST.md). Se faltar preço ou algum contador necessário, a prioridade passa para os tokens de saída.

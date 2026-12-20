@@ -273,19 +273,6 @@ object ActivityRows {
             } else if (generic || place.isEmpty()) who += " · sem horário"
             return who
         }
-
-        fun counters(set: SetOfRows): String {
-            if (set.events) return "Registros do assistente: ${count(values[0])}"
-            return buildString {
-                var partial = false
-                for (i in known.indices) if (known[i] > 0) {
-                    if (isNotEmpty()) append('\n')
-                    append("${LABELS[i]}: ${value(i, false)}")
-                    if (known[i] < n) partial = true
-                }
-                if (partial) append("\n* Soma parcial")
-            }
-        }
     }
 
     @JvmStatic fun totals(a: Main, set: SetOfRows): Row? {
@@ -554,12 +541,7 @@ object ActivityRows {
             render(a, list, set, s, 0, list.childCount)
             if (!set.preview) {
                 list.addView(link(a, "Totais do período   ›") {
-                    val headline = when {
-                        percent -> s.description(a, all) + "\n"
-                        s.metric == API_COST -> "${ApiCost.LABEL}: ${s.value(a, all, false)}\n"
-                        else -> ""
-                    }
-                    a.explain("Totais do filtro", headline + all.counters(set))
+                    TotalsSheet(a, set, all, s.metric, s.shares).show()
                 }, -1, -2)
             }
         }

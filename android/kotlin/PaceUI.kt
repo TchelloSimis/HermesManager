@@ -118,7 +118,7 @@ object PaceUI {
         return view
     }
 
-    @JvmStatic fun sheet(a: Main, name: String, content: LinearLayout) {
+    @JvmStatic fun sheet(a: Main, name: String, content: LinearLayout, subtitle: String? = null) {
         val theme = if (a.dark) android.R.style.Theme_Material_Dialog_NoActionBar else android.R.style.Theme_Material_Light_Dialog_NoActionBar
         val dialog = Dialog(a, theme)
         val panel = a.box(false)
@@ -128,7 +128,12 @@ object PaceUI {
         val head = a.box(true)
         val title = a.label(name, 21, a.fg)
         title.isAccessibilityHeading = true
-        a.flex(head, title)
+        if (subtitle == null) a.flex(head, title) else {
+            val labels = a.box(false)
+            labels.addView(weight(title, 650), -1, -2)
+            labels.addView(a.label(subtitle, 14, a.muted), -1, -2)
+            a.flex(head, labels)
+        }
         val close = a.button("×", false, dialog::dismiss)
         close.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 24f)
         close.contentDescription = "Fechar"

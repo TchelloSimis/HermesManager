@@ -129,12 +129,12 @@ final class ProviderChecks {
         a.s.merge(costs);a.s.db.close();a.s=new Store(a);assertTrue(a.s.claudeCosts());
         assertEquals(1,a.count("ledger WHERE pp=0.75"));
         a.p=a.s.load();a.forecast=Projection.make(a.p,new double[3][]);a.day=DAY;a.group=0;a.scope=Screen.DAY;
-        a.metric=ActivityRows.WEEKLY;a.subscription=true;a.go(1);NativeRender.settle();
+        a.metric=ActivityRows.WEEKLY;a.go(1);NativeRender.settle();
         Explore plot=a.body.findViewWithTag("activity-hours");assertNotNull(plot);
         assertEquals(.75,plot.amount(NOW-3600),.000001);n.frame("claude-cost");
         a.go(3);NativeRender.settle();StringBuilder details=new StringBuilder();NativeRender.collect(a.body,new ArrayList<>(),details);
         assertTrue(details.toString(),details.toString().contains("Consumo por sessão") && details.toString().contains("calibrado"));
-        a.metric=-1;a.subscription=false;a.go(0);NativeRender.settle();
+        a.metric=-1;a.go(0);NativeRender.settle();
         System.out.println("Claude costs + request clipboard PASS "+n.profile);
         // Separate installations: retire only this temporary fixture's database.
         a.s.db.close();assertTrue(a.deleteDatabase("pace"));a.s=new Store(a);
@@ -145,7 +145,7 @@ final class ProviderChecks {
         a.day=DAY;a.go(1);NativeRender.settle();
         java.util.List<android.view.View> priced=n.rows("Custo equivalente de API");
         assertEquals(1,priced.size());
-        assertEquals("US$ 0,00213",((android.widget.TextView)priced.get(0).findViewWithTag("usage-value")).getText().toString());
+        assertEquals("US$ 0,00",((android.widget.TextView)priced.get(0).findViewWithTag("usage-value")).getText().toString());
         n.write(a.dock,"activity-only");
         a.go(0);NativeRender.settle();actors(a,empty);
         a.s.db.close();assertTrue(a.deleteDatabase("pace"));a.s=new Store(a);

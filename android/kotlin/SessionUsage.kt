@@ -40,7 +40,7 @@ internal class SessionUsage @JvmOverloads constructor(
         ) {
             val day = Screen.day(set.from)
             ActivityRows.SetOfRows(set.source, Screen.start(day), Screen.start(day + 1),
-                set.filter, false, set.subscription)
+                set.filter, false)
         } else set
         val db = a.s.db
         val columns = if (set.ledger) db.rawQuery("PRAGMA table_info(ledger)", null).use { c ->

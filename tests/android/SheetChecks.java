@@ -148,9 +148,8 @@ final class SheetChecks {
         Main a = n.a;
         SQLiteDatabase db = a.s.db;
         int metric = a.metric, hour = a.hour, scope = a.scope, group = a.group;
-        boolean sub = a.subscription;
         long day = a.day;
-        SetOfRows period = new SetOfRows("ledger", DAY, DAY+86400, 0, false, false);
+        SetOfRows period = new SetOfRows("ledger", DAY, DAY+86400, 0, false);
         db.beginTransaction();
         try {
             // Same model for two actors, two models for one actor. Do not
@@ -216,7 +215,7 @@ final class SheetChecks {
             assertTrue(words(s.findViewWithTag("session-part-1")).contains("Subagente 1\n162.000"));
             assertTrue(words(s.findViewWithTag("session-part-2")).contains("Subagente 2\n112.000"));
             assertEquals(metric, a.metric); assertEquals(hour, a.hour); assertEquals(day, a.day);
-            assertEquals(scope, a.scope); assertEquals(group, a.group); assertEquals(sub, a.subscription);
+            assertEquals(scope, a.scope); assertEquals(group, a.group);
             closeSheet(a);
             shortWindow(n);
             if (n.profile.equals("390light")) {
@@ -225,7 +224,7 @@ final class SheetChecks {
             }
         } finally {
             db.endTransaction();
-            a.metric = metric; a.hour = hour; a.subscription = sub;
+            a.metric = metric; a.hour = hour;
         }
     }
 
@@ -338,7 +337,7 @@ final class SheetChecks {
                 + "SELECT t,span,?,?,'rotina',model,origin,task,calls,inp,outp,first_at,last_at,"
                 + "CASE WHEN outp=16000 THEN NULL ELSE actor END FROM ledger WHERE id=?",
                 new Object[]{PaceFixture.agent(PaceFixture.FIRST_ROUTINE), id, ROOT});
-        SetOfRows set = new SetOfRows("ledger", DAY, DAY+86400, 2, false, false).hour(18);
+        SetOfRows set = new SetOfRows("ledger", DAY, DAY+86400, 2, false).hour(18);
         try (Cursor c = db.rawQuery(set.select()+set.where+" AND id=? GROUP BY "+set.group,
                 new String[]{set.args[0],set.args[1],id})) {
             assertTrue(c.moveToFirst());
@@ -383,17 +382,16 @@ final class SheetChecks {
         closeSheet(a);
         a.metric = 2;
         a.hour = 18;
-        a.subscription = true;
         db.execSQL("UPDATE ledger SET origin='outro provedor' WHERE actor IS NULL AND id=?", new Object[]{ROOT});
         db.execSQL("UPDATE ledger SET span='unknown',t=0 WHERE actor=? AND outp=7000", new Object[]{ONE});
-        SetOfRows hour = new SetOfRows("ledger", DAY, DAY+86400, 0, false, true).hour(18);
+        SetOfRows hour = new SetOfRows("ledger", DAY, DAY+86400, 0, false).hour(18);
         s = open(a, hour);
-        assertTrue(words(s.findViewWithTag("session-period")).contains("18:00–19:00 · Assinatura"));
-        assertTrue(words(s).contains("77.000") && words(s).contains("Subagente 1\n21.000"));
-        assertFalse(words(s).contains("Autoria desconhecida"));
+        assertTrue(words(s.findViewWithTag("session-period")).contains("18:00–19:00"));
+        assertTrue(words(s).contains("93.000") && words(s).contains("Subagente 1\n21.000"));
+        assertTrue(words(s).contains("Autoria desconhecida\n16.000"));
         closeSheet(a);
-        a.subscription = false; a.hour = -1; a.metric = EVENTS;
-        s = open(a, new SetOfRows("archive", DAY, DAY+86400, 0, false, false));
+        a.hour = -1; a.metric = EVENTS;
+        s = open(a, new SetOfRows("archive", DAY, DAY+86400, 0, false));
         press(s.findViewWithTag("session-more"));
         assertTrue(words(s).contains("Registros do assistente") && !words(s).contains("Chamadas"));
         assertNull(s.findViewWithTag("session-metric"));

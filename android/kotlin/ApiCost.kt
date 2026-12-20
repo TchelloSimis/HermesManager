@@ -1,5 +1,7 @@
 package br.com.tchello.pace
 
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 
@@ -53,10 +55,9 @@ internal object ApiCost {
     // SQLite ignores NULLs in total(): guard the *entire* group before returning a price.
     val aggregate = "CASE WHEN count(*)>0 AND count($nanos)=count(*) THEN total($nanos)/1000000000.0 END"
 
-    private val format = ThreadLocal.withInitial { DecimalFormat("#,##0.00####", DecimalFormatSymbols(Main.PT)) }
+    private val format = ThreadLocal.withInitial { DecimalFormat("#,##0.00", DecimalFormatSymbols(Main.PT)) }
     fun usd(value: Double): String = when {
         !value.isFinite() -> "—"
-        value > 0 && value < .000001 -> "< US$ 0,000001"
-        else -> "US$ " + format.get()!!.format(value)
+        else -> "US$ " + format.get()!!.format(BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP))
     }
 }

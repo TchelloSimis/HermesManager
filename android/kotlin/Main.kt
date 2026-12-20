@@ -128,7 +128,6 @@ open class Main : ComponentActivity() {
     @JvmField var error = 0
     @JvmField var track = 0
     @JvmField var dark = false
-    @JvmField var subscription = false
     @JvmField var metric = -1
     @JvmField val mainThread = Handler(Looper.getMainLooper())
     @JvmField val poll = Runnable {
@@ -197,7 +196,6 @@ open class Main : ComponentActivity() {
         s = model.store
         epoch = model.state.value.session
         applyAnalysis(model.state.value.analysis)
-        subscription = s.pref.getBoolean("subscription_only", false)
         metric = s.pref.getInt("usage_metric", -1)
         palette()
         savedInstanceState?.let { b ->
@@ -206,7 +204,6 @@ open class Main : ComponentActivity() {
             day = b.getLong("day", -1)
             scope = b.getInt("scope")
             hour = b.getInt("hour", -1)
-            subscription = b.getBoolean("subscription")
             metric = b.getInt("metric", -1)
             shortSelected = b.getBoolean("shortSelected", true)
             b.getIntArray("scroll")?.let { pos = it }
@@ -221,7 +218,6 @@ open class Main : ComponentActivity() {
         outState.putInt("page", page)
         outState.putInt("group", group)
         outState.putLong("day", day)
-        outState.putBoolean("subscription", subscription)
         outState.putInt("metric", metric)
         outState.putInt("scope", scope)
         outState.putInt("hour", hour)

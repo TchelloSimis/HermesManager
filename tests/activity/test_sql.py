@@ -17,9 +17,9 @@ class QueryChecks(unittest.TestCase):
         if len(lines) != 128:
             raise ValueError('Expected 128 queries from Queries.java')
         it = iter(lines)
-        cls.sql = {(table, group, sub): [next(it) for _ in range(4)]
+        cls.sql = {(table, group, by_cost): [next(it) for _ in range(4)]
                    for table in ('ledger', 'detail', 'archive', 'act')
-                   for group in range(4) for sub in (False, True)}
+                   for group in range(4) for by_cost in (False, True)}
 
     def setUp(self):
         self.db = sqlite3.connect(':memory:')
@@ -37,8 +37,8 @@ class QueryChecks(unittest.TestCase):
                         (START+at if span!='unknown' else 0,span,'a',str(n),kind,'m',origin,'principal',
                          n,n*2,n*3,n*4,n*5,reason,START+at,START+(end if end is not None else at),pp))
 
-    def fetch(self, table='ledger', group=0, sub=False):
-        day, bars, hour, rank = self.sql[table, group, sub]
+    def fetch(self, table='ledger', group=0, by_cost=False):
+        day, bars, hour, rank = self.sql[table, group, by_cost]
         total = self.db.execute(day, DAY).fetchone()
         slots = {r[-1]:r[:-1] for r in self.db.execute(bars, DAY)}
         selected = self.db.execute(hour, HOUR).fetchone()
@@ -52,11 +52,11 @@ class QueryChecks(unittest.TestCase):
         self.put(3601,2,origin='outro provedor')
         self.put(7199,4,kind='rotina')
         self.put(7200,8)
-        for table, group, sub in self.sql:
-            with self.subTest(table=table,group=group,sub=sub):
-                _, _, selected, rows = self.fetch(table,group,sub)
+        for table, group, by_cost in self.sql:
+            with self.subTest(table=table,group=group,by_cost=by_cost):
+                _, _, selected, rows = self.fetch(table,group,by_cost)
                 events = table in ('act','archive')
-                expected = 0 if events and sub else (1 if sub else 3) * (group!=2) + 4 * (group!=0)
+                expected = 3 * (group!=2) + 4 * (group!=0)
                 self.assertEqual(selected[7] or 0,expected)
                 self.assertEqual(sum(r[7] for r in rows),expected)
                 if not events:
@@ -123,17 +123,28 @@ class QueryChecks(unittest.TestCase):
         self.cost(out=5000)
         self.put(3650, 2, origin='outro provedor')
         self.assertIsNone(self.fetch()[2][25])
-        self.assertEqual(.2,self.fetch(sub=True)[2][25])
+        self.assertIsNone(self.fetch(by_cost=True)[2][25])
+        self.assertEqual(.2,self.fetch(by_cost=True)[3][0][25])
         self.assertIsNone(self.fetch(table='archive')[2][25])
 
     def test_weekly(self):
         self.put(3600,1,pp=.25)
         self.put(3601,2,pp=.125)
+        self.assertEqual(self.fetch()[2][24],.375)
         self.put(3602,4,origin='outro provedor')
-        self.assertEqual(self.fetch(sub=True)[2][24],.375)
         self.assertIsNone(self.fetch()[2][24])
+        self.db.execute("DELETE FROM ledger WHERE origin='outro provedor'")
         self.put(3603,8,pp=100)
-        self.assertIsNone(self.fetch(sub=True)[2][24])
+        self.assertIsNone(self.fetch()[2][24])
+
+    def test_ranking_uses_unrounded_prices_across_origins(self):
+        self.cost(out=5001)
+        self.put(3602, 2, origin='outro provedor')
+        self.db.execute("UPDATE ledger SET model='gpt-6.1-terra',outp=40000,inp=0,rd=0,wr=0 WHERE id='2'")
+        self.assertEqual([r[1] for r in self.fetch()[3]], ['2','1'])
+        total, _, _, rows = self.fetch(by_cost=True)
+        self.assertEqual([r[1] for r in rows], ['1','2'])
+        self.assertAlmostEqual(total[25],.40004,places=10)
 
 
 if __name__ == '__main__':

@@ -43,6 +43,8 @@ public class NativeRender {
         assertEquals("br.com.tchello.pace.bench",app.getPackageName());
         if(app.getDatabasePath("pace").exists())assertTrue(app.deleteDatabase("pace"));
         assertTrue(app.getSharedPreferences("link",Context.MODE_PRIVATE).edit().clear().commit());
+        if(n.equals("390cost")) app.getSharedPreferences("link",Context.MODE_PRIVATE)
+            .edit().putBoolean("subscription_only",true).apply();
         profile=n;int w=Integer.parseInt(n.substring(0,3)),h=w==390?844:720;float font=n.endsWith("large")?1.5f:1f;
         RuntimeEnvironment.setQualifiers("pt-rBR-w"+w+"dp-h"+h+"dp-port-"+(night?"night":"notnight")+"-mdpi");
         RuntimeEnvironment.setFontScale(font);
@@ -253,12 +255,16 @@ public class NativeRender {
         a.s.db.execSQL("UPDATE ledger SET pp=CASE WHEN id=? THEN 2.0 ELSE 0.1 END WHERE origin='assinatura'",new Object[]{id(0)});
         // Other-provider rows have no plan share: automatic mode must not hide them.
         assertEquals(2,new ActivityRows.Selection(a,BEGIN,NOW,true).metric);
-        a.subscription=true;
-        assertEquals(ActivityRows.WEEKLY,new ActivityRows.Selection(a,BEGIN,NOW,true).metric);
-        a.s.estimatedLeft=37.8;a.s.estimatedAt=NOW;a.s.estimateStatus="calibrado";
-        a.render(false);settle();StringBuilder amounts=new StringBuilder();collect(a.body,new ArrayList<>(),amounts);
-        assertTrue(amounts.toString(),amounts.toString().contains("Uso estimado do limite semanal"));assertTrue(amounts.toString().contains("37,8%"));
-        frame("estimated");a.subscription=false;a.s.db.execSQL("UPDATE ledger SET pp=NULL");a.s.estimatedLeft=Double.NaN;a.s.estimatedAt=0;
+        a.s.db.beginTransaction();
+        try {
+            a.s.db.execSQL("UPDATE ledger SET origin='assinatura',pp=0.1 WHERE origin<>'assinatura'");
+            assertEquals(ActivityRows.WEEKLY,new ActivityRows.Selection(a,BEGIN,NOW,true).metric);
+            a.s.estimatedLeft=37.8;a.s.estimatedAt=NOW;a.s.estimateStatus="calibrado";
+            a.render(false);settle();StringBuilder amounts=new StringBuilder();collect(a.body,new ArrayList<>(),amounts);
+            assertTrue(amounts.toString(),amounts.toString().contains("Uso estimado do limite semanal"));assertTrue(amounts.toString().contains("37,8%"));
+            frame("estimated");
+        } finally { a.s.db.endTransaction(); }
+        a.s.db.execSQL("UPDATE ledger SET pp=NULL");a.s.estimatedLeft=Double.NaN;a.s.estimatedAt=0;
         a.render(true);frame("risk");a.render(false);settle();
         tap("Saldo por instante",MIDNIGHT+43200);
         assertEquals(0,a.page); assertNull(a.dialog);

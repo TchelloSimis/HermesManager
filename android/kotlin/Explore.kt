@@ -222,9 +222,8 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
     fun hourState(): String {
         val series = activity ?: return ""
         val group = arrayOf("Conversas", "Agentes", "Rotinas", "Modelos")[series.period.filter]
-        val source = if (series.period.subscription) "Assinatura" else "Todas as origens"
         val reading = if (a.hour < 0) "" else " · ${describe(from + a.hour * 3600L)}"
-        return "${series.unit} por hora · $group · $source$reading. Ponto na base: sem dados. Traço: zero."
+        return "${series.unit} por hora · $group$reading. Ponto na base: sem dados. Traço: zero."
     }
 
     fun amount(at: Long): Double {

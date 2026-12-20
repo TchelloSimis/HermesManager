@@ -65,7 +65,7 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
 
     private fun load(source: String) {
         if (source.isEmpty()) return
-        val set = ActivityRows.SetOfRows(source, Screen.start(first), Screen.start(first + days.size), 1, false, false)
+        val set = ActivityRows.SetOfRows(source, Screen.start(first), Screen.start(first + days.size), 1, false)
         val counts = LongArray(days.size)
         val sql = "SELECT ${set.first},${set.last},count(*)${set.where} GROUP BY 1,2"
         a.s.db.rawQuery(sql, set.args).use { c ->

@@ -139,8 +139,7 @@ internal class SessionSheet private constructor(
             else -> a.date(set.from, "d 'de' MMM")
         }
         val prefix = if (context.isEmpty()) "" else "$context · "
-        val origin = if (set.subscription) " · Assinatura" else ""
-        text(body, prefix + period + origin, 14, a.muted).tag = "session-period"
+        text(body, prefix + period, 14, a.muted).tag = "session-period"
     }
 
     private fun unit(which: Int) = when (which) {
@@ -420,7 +419,7 @@ internal class SessionSheet private constructor(
     private fun facts(target: LinearLayout) {
         if (task.isNotEmpty()) text(target, task, 15, a.fg)
         if (agent.isNotEmpty()) fact(target, "Agente", agent)
-        if (!set.events && !set.subscription) {
+        if (!set.events) {
             val origin = row.modality()
             if (!origin.isNullOrEmpty()) fact(target, "Origem", origin)
         }

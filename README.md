@@ -6,11 +6,11 @@ Acompanhe no Android quanto resta do seu plano e quais conversas e rotinas do [H
 
 ![Plano semanal e de 5 horas, atividade por hora e custo de uma conversa dividido entre o agente principal e um subagente.](docs/telas.png)
 
-*Dados simulados. Na conversa de US$ 0,201, o agente principal usou US$ 0,20 e o subagente, US$ 0,001.*
+*Dados simulados. Dos US$ 0,21 da análise de laboratório, US$ 0,20 correspondem ao agente principal e US$ 0,01 ao subagente.*
 
 Em **Plano**, acompanhe os saldos de 5 horas e da semana. Amplie a curva com dois dedos e toque em um ponto para comparar a previsão com o seu ritmo habitual.
 
-Em **Atividade**, escolha um dia e toque na barra de uma hora para investigar um pico. Abra uma conversa para ver quanto coube a cada participante e quais modelos ele usou.
+A aba **Atividade** reúne todas as origens. Escolha um dia e toque na barra de uma hora para investigar um pico. Abra uma conversa para ver quanto coube a cada participante e quais modelos ele usou.
 
 ### Como as conversas são ordenadas
 

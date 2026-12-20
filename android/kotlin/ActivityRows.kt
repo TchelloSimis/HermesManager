@@ -93,9 +93,9 @@ object ActivityRows {
     }
 
     // Stop at the second distinct profile. Models and delegates are not profiles.
-    @JvmStatic fun agentMode(db: SQLiteDatabase, table: String, from: Long, to: Long, subscription: Boolean): Int {
+    @JvmStatic fun agentMode(db: SQLiteDatabase, table: String, from: Long, to: Long): Int {
         if (table.isEmpty()) return -1
-        val rows = SetOfRows(table, from, to, 1, false, subscription)
+        val rows = SetOfRows(table, from, to, 1, false)
         return db.rawQuery("SELECT DISTINCT a${rows.where} LIMIT 2", rows.args).use { c ->
             when {
                 !c.moveToFirst() -> -1
@@ -105,38 +105,29 @@ object ActivityRows {
         }
     }
 
-    // Resolve the source before narrowing to an hour. A saved choice may be
-    // useful on another day, but must not hide everything on this one.
-    private fun originChoice(a: Main, set: SetOfRows): Boolean {
-        if (a.metric == EVENTS || set.source.isEmpty() || set.events) return false
-        val sql = "SELECT DISTINCT CASE WHEN origin='assinatura' THEN 1 ELSE 0 END${set.where} LIMIT 2"
-        return a.s.db.rawQuery(sql, set.args).use { it.moveToFirst() && it.moveToNext() }
-    }
-
     @JvmStatic fun multipleAgents(a: Main, from: Long, to: Long): Boolean {
         val db = a.s.db
         if (a.metric != EVENTS) {
             val source = accounting(db)
             // Match the prospective Agentes page, not the outgoing day or hour.
-            val sub = a.subscription && originChoice(a, SetOfRows(source, from, to, 1, false, false))
-            val mode = agentMode(db, source, from, to, sub)
+            val mode = agentMode(db, source, from, to)
             if (mode >= 0 || a.metric in 0..API_COST) return mode == 1
         }
-        return from != 0L && agentMode(db, assistant(db), from, to, false) == 1
+        return from != 0L && agentMode(db, assistant(db), from, to) == 1
     }
 
     class SetOfRows private constructor(
         @JvmField val source: String, @JvmField val from: Long, @JvmField val to: Long,
-        @JvmField val filter: Int, @JvmField val preview: Boolean, @JvmField val subscription: Boolean,
+        @JvmField val filter: Int, @JvmField val preview: Boolean,
         hourly: Boolean, @JvmField val shortWindow: Boolean, hasShortShare: Boolean
     ) {
-        constructor(name: String, from: Long, to: Long, type: Int, home: Boolean, subscription: Boolean) :
-            this(name, from, to, type, home, subscription, false, false, false)
+        constructor(name: String, from: Long, to: Long, type: Int, home: Boolean) :
+            this(name, from, to, type, home, false, false, false)
 
         companion object {
             // Without a schema check the only safe fallback is counters.
             @JvmStatic @JvmOverloads fun shortWindow(source: String, from: Long, until: Long, hasShortShare: Boolean = false) =
-                SetOfRows(source, from, until, 0, true, false, false, true, hasShortShare)
+                SetOfRows(source, from, until, 0, true, false, true, hasShortShare)
         }
 
         @JvmField val events = source == "archive" || source == "act"
@@ -169,13 +160,12 @@ object ActivityRows {
                     if (hourly) append(" AND span='hour' AND t>0")
                 }
             }
-            val origin = if (!subscription) "" else if (events) " AND 0" else " AND origin='assinatura'"
-            where = " FROM $source WHERE $match$kind$origin"
+            where = " FROM $source WHERE $match$kind"
         }
 
         fun hour(index: Int): SetOfRows {
             val at = from + index * 3600L
-            return SetOfRows(source, at, minOf(at + 3600, to), filter, false, subscription, true, shortWindow, shareColumn != null)
+            return SetOfRows(source, at, minOf(at + 3600, to), filter, false, true, shortWindow, shareColumn != null)
         }
 
         fun hoursSql(): String {
@@ -305,10 +295,9 @@ object ActivityRows {
         }
     }
 
-    @JvmStatic fun apply(a: Main, metric: Int, sub: Boolean) {
+    @JvmStatic fun apply(a: Main, metric: Int) {
         a.metric = metric
-        a.subscription = sub
-        a.s.pref.edit().putBoolean("subscription_only", sub).putInt("usage_metric", metric).apply()
+        a.s.pref.edit().putInt("usage_metric", metric).apply()
         a.show()
     }
 
@@ -342,7 +331,7 @@ object ActivityRows {
                 if (source.shortWindow) {
                     a.s.pref.edit().putInt(SHORT_METRIC, i).apply()
                     a.show()
-                } else apply(a, i, source.subscription && i != EVENTS)
+                } else apply(a, i)
             }
             body.addView(line, -1, -2)
         }
@@ -422,7 +411,6 @@ object ActivityRows {
         @JvmField val period: SetOfRows
         @JvmField val total: Row?
         @JvmField val shares: Boolean
-        @JvmField val canFilterOrigin: Boolean
         @JvmField val hasArchive: Boolean
         @JvmField val metric: Int
         @JvmField val unit: String
@@ -444,7 +432,6 @@ object ActivityRows {
                 total = totals(a, period)
                 shares = available(a, period)
                 hasArchive = false
-                canFilterOrigin = false
                 // A measured zero is still a reading. Never mix units between conversations.
                 val chosen = a.s.pref.getInt(SHORT_METRIC, -1)
                 metric = when {
@@ -457,14 +444,12 @@ object ActivityRows {
             } else {
                 val archive = if (from == 0L) "" else assistant(db)
                 hasArchive = archive.isNotEmpty()
-                val full = SetOfRows(source, from, until, group, preview, false)
-                canFilterOrigin = originChoice(a, full)
-                val data = if (canFilterOrigin && a.subscription) SetOfRows(source, from, until, group, preview, true) else full
+                val data = SetOfRows(source, from, until, group, preview)
                 val counters = totals(a, data)
                 shares = available(a, data)
                 val manual = a.metric in 0..API_COST
                 val events = a.metric == EVENTS || (!manual && hasArchive && counters == null)
-                period = if (events) SetOfRows(archive, from, until, group, preview, false) else data
+                period = if (events) SetOfRows(archive, from, until, group, preview) else data
                 total = if (events) totals(a, period) else counters
                 metric = when {
                     manual -> a.metric
@@ -544,8 +529,7 @@ object ActivityRows {
             heading.addView(more)
             list.addView(heading, -1, -2)
             if (all != null) {
-                val caption = (if (percent) "Uso estimado do limite semanal" else s.unit) +
-                    if (set.subscription) " · assinatura" else ""
+                val caption = if (percent) "Uso estimado do limite semanal" else s.unit
                 list.addView(a.label(caption, 14, a.muted), -1, -2)
             }
         } else filters(a, list, set, all, s)
@@ -559,7 +543,6 @@ object ActivityRows {
             val reason = when {
                 percent -> "Estimativa semanal indisponível"
                 all != null -> "Métrica não informada"
-                set.subscription -> "Sem uso confirmado da assinatura"
                 set.preview -> "Sem registros no ciclo"
                 else -> "Sem registros"
             }
@@ -594,34 +577,15 @@ object ActivityRows {
         total.contentDescription = s.description(a, all)
         total.gravity = Gravity.END or Gravity.CENTER_VERTICAL
         total.setPadding(a.dp(12), 0, 0, 0)
-        val origin = if (s.canFilterOrigin) {
-            val origins = arrayOf("Todas", "Assinatura")
-            val index = if (set.subscription) 1 else 0
-            link(a, (if (set.subscription) "Assinatura" else "Origem") + "  ▾") {
-                PaceUI.choice(a, "Origem", origins, index) { apply(a, a.metric, it == 1) }
-            }.apply {
-                tag = "usage-origin"
-                contentDescription = "Origem: ${origins[index]}"
-            }
-        } else null
         fun width(v: TextView): Int {
             v.measure(0, 0)
             return v.measuredWidth
         }
         val room = a.dp(a.width() - 56)
-        val end = width(total) + (origin?.let { width(it) + a.dp(8) } ?: 0)
-        val stack = width(metric) + end > room
+        val stack = width(metric) + width(total) > room
         val controls = a.box(!stack)
         if (stack) controls.addView(metric, -1, -2) else a.flex(controls, metric)
-        val line = if (!stack) controls else a.box(end <= room).also { controls.addView(it, -1, -2) }
-        if (origin != null) {
-            if (!stack) {
-                origin.setPadding(a.dp(8), 0, 0, 0)
-                line.addView(origin)
-            } else if (end <= room) a.flex(line, origin)
-            else line.addView(origin, -1, -2)
-        }
-        line.addView(total, if (stack && (origin == null || end > room)) -1 else -2, -2)
+        controls.addView(total, if (stack) -1 else -2, -2)
         list.addView(controls, -1, -2)
     }
 

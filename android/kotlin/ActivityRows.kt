@@ -25,6 +25,8 @@ object ActivityRows {
     )
     const val EVENTS = 6
     const val WEEKLY = 7
+    const val API_COST = 8 // append: IDs are persisted
+    private const val SHORT_METRIC = "short_usage_metric"
     const val PER_PAGE = 18
     private const val OUTPUT = 2
     private const val CALLS = 0
@@ -118,7 +120,7 @@ object ActivityRows {
             // Match the prospective Agentes page, not the outgoing day or hour.
             val sub = a.subscription && originChoice(a, SetOfRows(source, from, to, 1, false, false))
             val mode = agentMode(db, source, from, to, sub)
-            if (mode >= 0 || a.metric in 0..WEEKLY) return mode == 1
+            if (mode >= 0 || a.metric in 0..API_COST) return mode == 1
         }
         return from != 0L && agentMode(db, assistant(db), from, to, false) == 1
     }
@@ -198,6 +200,7 @@ object ActivityRows {
                 append(",CASE WHEN min(CASE WHEN origin='assinatura' AND typeof($x) IN ('integer','real')")
                 append(" AND $x BETWEEN 0 AND 100 THEN 1 ELSE 0 END)=1 AND sum($x)<=100 THEN sum($x) END")
             } else append(",NULL")
+            append(if (events) ",NULL AS api_usd" else ",${ApiCost.aggregate} AS api_usd")
         }
 
         fun rowMatch() = when (filter) {
@@ -213,7 +216,12 @@ object ActivityRows {
         }
 
         fun rank(metric: Int, offset: Int, limit: Int): String {
-            val order = if (events) 8 else if (metric == WEEKLY) 25 else 8 + metric * 2
+            val order = when {
+                events -> 8
+                metric == WEEKLY -> 25
+                metric == API_COST -> 26
+                else -> 8 + metric * 2
+            }
             return "${select()}$where GROUP BY $group ORDER BY $order DESC,8 DESC,6 DESC,1,2,3,4 LIMIT $limit OFFSET $offset"
         }
     }
@@ -234,6 +242,8 @@ object ActivityRows {
         @JvmField val agents = c.getInt(22)
         @JvmField val roots = c.getInt(23)
         @JvmField val pp = if (c.isNull(24)) Double.NaN else c.getDouble(24)
+
+        @JvmField val usd = if (c.isNull(25)) Double.NaN else c.getDouble(25)
 
         fun metric(chosen: Int): Int {
             if (chosen in 0 until EVENTS) return chosen
@@ -310,23 +320,33 @@ object ActivityRows {
 
     @JvmStatic fun options(a: Main, source: SetOfRows, total: Row?, hasArchive: Boolean, shares: Boolean) {
         val body = a.box(false)
-        for (i in -1..WEEKLY) {
-            if (i != a.metric && ((i == EVENTS && !hasArchive) || (i == WEEKLY && !shares))) continue
-            val selected = i == a.metric
-            val title = if (i < 0) "Automático" else unitName(i)
+        val current = if (source.shortWindow) a.s.pref.getInt(SHORT_METRIC, -1) else a.metric
+        for (i in intArrayOf(-1, WEEKLY, API_COST, OUTPUT, 1, CALLS, 3, 4, 5, EVENTS)) {
+            if (i != current && ((i == EVENTS && !hasArchive) || (i == WEEKLY && !shares))) continue
+            val selected = i == current
+            val title = when {
+                i < 0 -> "Automático"
+                i == WEEKLY && source.shortWindow -> "Uso de 5 h estimado"
+                else -> unitName(i)
+            }
             val line = a.box(true)
             a.flex(line, PaceUI.weight(a.label(if (selected) "✓  $title" else title, 16, if (selected) a.accent else a.fg), if (selected) 620 else 400))
             if (!a.large() && i in 0 until EVENTS && total != null && !source.events) {
                 line.addView(a.label(total.value(i, true), 14, a.muted))
             }
+            line.tag = "usage-option-$i"
             line.isSelected = selected
             line.setPadding(a.dp(12), a.dp(4), a.dp(12), a.dp(4))
             a.touch(line, if (selected) a.soft else Color.TRANSPARENT, 16) {
                 a.dialog?.dismiss()
-                apply(a, i, source.subscription && i != EVENTS)
+                if (source.shortWindow) {
+                    a.s.pref.edit().putInt(SHORT_METRIC, i).apply()
+                    a.show()
+                } else apply(a, i, source.subscription && i != EVENTS)
             }
             body.addView(line, -1, -2)
         }
+        body.addView(a.label(ApiCost.NOTE, 13, a.muted), -1, -2)
         PaceUI.sheet(a, "Ordenar por", body)
     }
 
@@ -387,6 +407,7 @@ object ActivityRows {
     private fun unitName(metric: Int): String = when (metric) {
         -1 -> "Métrica automática"
         WEEKLY -> "Uso semanal estimado"
+        API_COST -> ApiCost.LABEL
         else -> METRICS[metric]
     }
 
@@ -426,8 +447,11 @@ object ActivityRows {
                 hasArchive = false
                 canFilterOrigin = false
                 // A measured zero is still a reading. Never mix units between conversations.
+                val chosen = a.s.pref.getInt(SHORT_METRIC, -1)
                 metric = when {
-                    shares -> WEEKLY
+                    chosen in 0..API_COST && chosen != EVENTS -> chosen
+                    shares && total?.pp?.isFinite() == true -> WEEKLY
+                    total?.usd?.isFinite() == true -> API_COST
                     total != null && total.known[OUTPUT] == 0L && total.known[CALLS] > 0 -> CALLS
                     else -> OUTPUT
                 }
@@ -439,7 +463,7 @@ object ActivityRows {
                 val data = if (canFilterOrigin && a.subscription) SetOfRows(source, from, until, group, preview, true) else full
                 val counters = totals(a, data)
                 shares = available(a, data)
-                val manual = a.metric in 0..WEEKLY
+                val manual = a.metric in 0..API_COST
                 val events = a.metric == EVENTS || (!manual && hasArchive && counters == null)
                 period = if (events) SetOfRows(archive, from, until, group, preview, false) else data
                 total = if (events) totals(a, period) else counters
@@ -447,7 +471,8 @@ object ActivityRows {
                     manual -> a.metric
                     total == null -> -1
                     events -> EVENTS
-                    shares -> WEEKLY
+                    shares && total.pp.isFinite() -> WEEKLY
+                    total.usd.isFinite() -> API_COST
                     else -> total.metric(-1)
                 }
             }
@@ -456,7 +481,7 @@ object ActivityRows {
             if (hours.isNotEmpty() && total != null) {
                 a.s.db.rawQuery(period.hoursSql(), period.args).use { c ->
                     while (c.moveToNext()) {
-                        val slot = c.getInt(25)
+                        val slot = c.getInt(c.getColumnIndexOrThrow("slot"))
                         if (slot !in hours.indices) {
                             untimed = true
                             continue
@@ -471,11 +496,12 @@ object ActivityRows {
         }
 
         fun column() = if (metric == EVENTS) CALLS else metric
-        fun partial(r: Row?) = r != null && metric >= 0 && metric != WEEKLY && r.known[column()] in 1L until r.n
+        fun partial(r: Row?) = r != null && metric in 0..EVENTS && r.known[column()] in 1L until r.n
 
         fun amount(r: Row?): Double = when {
             r == null || metric < 0 -> Double.NaN
             metric == WEEKLY -> if (shares) r.pp else Double.NaN
+            metric == API_COST -> r.usd
             r.known[column()] == 0L -> Double.NaN
             else -> r.values[column()].toDouble()
         }
@@ -483,6 +509,7 @@ object ActivityRows {
         fun value(a: Main, r: Row?, shortForm: Boolean): String = when {
             r == null || !amount(r).isFinite() -> "—"
             metric == WEEKLY -> weekly(a, r.pp)
+            metric == API_COST -> ApiCost.usd(r.usd)
             else -> r.value(column(), shortForm)
         }
 
@@ -524,7 +551,11 @@ object ActivityRows {
             }
         } else filters(a, list, set, all, s)
 
-        val available = if (percent) s.shares else s.amount(all).isFinite()
+        val available = when {
+            percent -> s.shares
+            s.metric == API_COST -> all != null // Manual mode: unpriced roots stay visible, last.
+            else -> s.amount(all).isFinite()
+        }
         if (all == null || !available) {
             val reason = when {
                 percent -> "Estimativa semanal indisponível"
@@ -536,11 +567,16 @@ object ActivityRows {
             list.addView(a.label(reason, 15, a.muted), -1, -2)
         } else {
             if (percent && !all.pp.isFinite()) list.addView(a.label("Estimativas parciais", 14, a.muted), -1, -2)
+            if (s.metric == API_COST && !all.usd.isFinite()) list.addView(a.label("— Sem preço ou dados suficientes", 14, a.muted), -1, -2)
             if (s.partial(all)) list.addView(a.label("* Soma parcial", 14, a.muted), -1, -2)
             render(a, list, set, s, 0, list.childCount)
             if (!set.preview) {
                 list.addView(link(a, "Totais do período   ›") {
-                    val share = if (percent) s.description(a, all) + "\n" else ""
+                    val share = when {
+                        percent -> s.description(a, all) + "\n"
+                        s.metric == API_COST -> s.description(a, all) + "\n" + ApiCost.NOTE + "\n\n"
+                        else -> ""
+                    }
                     a.explain("Totais do filtro", share + all.counters(set) + attribution(a, set))
                 }, -1, -2)
             }
@@ -608,7 +644,10 @@ object ActivityRows {
         val lastDay = Screen.day(end)
         val title = a.label("Conversas", 20, a.fg)
         title.isAccessibilityHeading = true
-        val units = a.label(s.unit, 14, a.muted).apply { tag = "short-unit" }
+        val units = link(a, "${s.unit}  ▾") { options(a, s.period, s.total, false, s.shares) }.apply {
+            tag = "short-unit"
+            contentDescription = "Ordenar por: ${s.unit}"
+        }
         title.measure(0, 0)
         units.measure(0, 0)
         val stack = title.measuredWidth + units.measuredWidth > a.dp(a.width() - 56)
@@ -624,9 +663,11 @@ object ActivityRows {
             list.addView(a.label("Sem conversas no período", 15, a.muted), -1, -2)
         } else {
             val note = when {
-                s.shares && !total.pp.isFinite() -> "Estimativas parciais"
+                s.metric == WEEKLY && !s.shares -> "Estimativa de 5 h indisponível"
+                s.metric == WEEKLY && !total.pp.isFinite() -> "Estimativas parciais"
+                s.metric == API_COST && !total.usd.isFinite() -> "— Sem preço ou dados suficientes"
                 s.partial(total) -> "* Soma parcial"
-                !s.amount(total).isFinite() -> "Sem dados de saída ou chamadas"
+                !s.amount(total).isFinite() -> "Métrica não informada"
                 else -> null
             }
             if (note != null) list.addView(a.label(note, 14, a.muted), -1, -2)
@@ -698,7 +739,7 @@ object ActivityRows {
                 item.addView(a.label(note, 13, a.muted), -1, -2)
             }
         }
-        a.touch(item, Color.TRANSPARENT, 12) { detail(a, set, row) }
+        a.touch(item, Color.TRANSPARENT, 12) { SessionSheet.show(a, set, row, s.metric) }
         item.setPadding(0, a.dp(8), 0, a.dp(8))
         return item
     }

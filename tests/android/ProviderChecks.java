@@ -142,7 +142,11 @@ final class ProviderChecks {
         empty.put("sizes",row(0,0,0,0,1,0)).put("total",1).put("ledger",row(row(NOW-3600,"hour","principal",id(1),"chat","claude-sonnet-4","não confirmado","principal",2,230,96,0,0,JSONObject.NULL,NOW-3300,NOW-100,JSONObject.NULL)));
         a.s.merge(empty);a.p=a.s.load();a.forecast=Projection.make(a.p,new double[3][]);a.show();NativeRender.settle();n.write(a.dock,"no-plan");
         assertEquals("none",a.s.planProvider);assertNotNull(n.find(a.body,"Ver atividade"));
-        a.day=DAY;a.go(1);NativeRender.settle();assertEquals(1,n.rows().size());n.write(a.dock,"activity-only");
+        a.day=DAY;a.go(1);NativeRender.settle();
+        java.util.List<android.view.View> priced=n.rows("Custo equivalente de API");
+        assertEquals(1,priced.size());
+        assertEquals("US$ 0,00213",((android.widget.TextView)priced.get(0).findViewWithTag("usage-value")).getText().toString());
+        n.write(a.dock,"activity-only");
         a.go(0);NativeRender.settle();actors(a,empty);
         a.s.db.close();assertTrue(a.deleteDatabase("pace"));a.s=new Store(a);
         a.s.merge(first(BEGIN-11*604800L-1,false));a.s.db.execSQL("DROP TABLE subscription_plan");

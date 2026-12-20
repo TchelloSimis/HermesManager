@@ -241,7 +241,12 @@ final class SheetChecks {
                 new Object[]{until,until,until,TWO});
         int original = a.metric;
         a.metric = EVENTS; // an unrelated activity choice must not leak into the plan
+        // Only this root has an estimate. Opt into that unit for the partial list.
+        assertEquals(2, Selection.shortWindow(a, from, until).metric);
+        a.s.pref.edit().putInt("short_usage_metric", WEEKLY).apply();
         Selection selection = Selection.shortWindow(a, from, until);
+        a.s.pref.edit().remove("short_usage_metric").apply();
+        assertEquals(WEEKLY, selection.metric);
         SetOfRows set = selection.period;
         assertTrue(set.shortWindow);
         Row r = root(a,set);

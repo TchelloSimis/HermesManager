@@ -4,10 +4,11 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 
 /** Two partitions of one ranking row. Never add one axis to the other. */
-internal class SessionUsage(
+internal class SessionUsage @JvmOverloads constructor(
     a: Main,
     @JvmField val set: ActivityRows.SetOfRows,
-    row: ActivityRows.Row
+    row: ActivityRows.Row,
+    rankingMetric: Int? = null
 ) {
     @JvmField val total = row
     @JvmField val named = set.filter == 0 || set.filter == 2
@@ -52,10 +53,11 @@ internal class SessionUsage(
         shareColumn = set.shareColumn?.takeIf { it in columns } ?: "NULL"
         share = shareColumn != "NULL" && SessionSheet.validShare(row.pp, row.origins, row.origin) &&
             (set.shortWindow || ActivityRows.available(a, period))
-        initial = when {
+        initial = rankingMetric ?: when {
             set.events -> ActivityRows.EVENTS
             !set.shortWindow && a.metric >= 0 -> a.metric
             share -> ActivityRows.WEEKLY
+            row.usd.isFinite() -> ActivityRows.API_COST
             // One incomplete row need not hide usable counters on this sheet.
             set.shortWindow -> if (row.known[2] > 0) 2 else 0
             else -> (ActivityRows.totals(a, period) ?: row).metric(-1)
@@ -71,7 +73,7 @@ internal class SessionUsage(
             var number = 0
             db.rawQuery("$select,actor$scope GROUP BY actor ORDER BY 5,actor", args).use { c ->
                 while (c.moveToNext()) {
-                    val key: String? = c.getString(25)
+                    val key: String? = c.getString(c.getColumnIndexOrThrow("actor"))
                     val title = when (key) {
                         null -> "Autoria desconhecida"
                         "" -> "Principal"
@@ -102,7 +104,7 @@ internal class SessionUsage(
             else -> db.rawQuery("$select,actor$scope GROUP BY actor,${set.model}", args).use { c ->
                 while (c.moveToNext()) {
                     val row = ActivityRows.Row(c)
-                    val actor = byActor[c.getString(25)] ?: continue
+                    val actor = byActor[c.getString(c.getColumnIndexOrThrow("actor"))] ?: continue
                     val model = byModel[row.model] ?: continue
                     actor.breakdown.add(Part(model.title, row))
                     model.breakdown.add(Part(actor.title, row))
@@ -112,6 +114,7 @@ internal class SessionUsage(
     }
 
     fun value(row: ActivityRows.Row, metric: Int): Double {
+        if (metric == ActivityRows.API_COST) return row.usd
         if (metric == ActivityRows.WEEKLY) {
             return if (share && SessionSheet.validShare(row.pp, row.origins, row.origin)) row.pp else Double.NaN
         }
@@ -121,7 +124,7 @@ internal class SessionUsage(
 
     companion object {
         @JvmStatic fun partial(row: ActivityRows.Row, metric: Int): Boolean {
-            if (metric == ActivityRows.WEEKLY) return false
+            if (metric == ActivityRows.WEEKLY || metric == ActivityRows.API_COST) return false
             val field = if (metric == ActivityRows.EVENTS) 0 else metric
             return row.known[field] > 0 && row.known[field] < row.n
         }
@@ -146,7 +149,7 @@ internal class SessionUsage(
             }
         }
         // Keep exact counters for lazy expansion. rowid breaks ties for paging.
-        val fields = if (set.events) "n" else "origin,task,calls,inp,outp,rd,wr,reason"
+        val fields = if (set.events) "n" else "origin,task,calls,inp,outp,rd,wr,reason,${ApiCost.interval} AS api_usd"
         return db.rawQuery(
             "SELECT a,id,k,${set.model},${set.first},${set.last},$actorColumn,$shareColumn,$fields$match" +
                 " ORDER BY 5 DESC,6 DESC,1,2,4,rowid LIMIT ${ActivityRows.PER_PAGE} OFFSET $offset", bind

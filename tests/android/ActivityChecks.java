@@ -201,6 +201,9 @@ final class ActivityChecks {
             db.execSQL("DROP TABLE temp.ledger");
             db.execSQL("CREATE TEMP TABLE ledger AS SELECT "+fields+",0.5 AS short_pp"+rows,roots);
             db.execSQL("UPDATE ledger SET short_pp=NULL WHERE id=?",new Object[]{id(1)});
+            // A partial window can be explored manually, but must not drive automatic ranking.
+            assertEquals(2,ActivityRows.Selection.shortWindow(a,from,until).metric);
+            a.s.pref.edit().putInt("short_usage_metric",ActivityRows.WEEKLY).apply();
             ActivityRows.Selection s=ActivityRows.Selection.shortWindow(a,from,until);
             assertTrue(s.period.shortWindow);assertTrue(s.period.hour(1).shortWindow);
             assertTrue(s.shares);assertEquals(ActivityRows.WEEKLY,s.metric);
@@ -221,6 +224,7 @@ final class ActivityChecks {
             assertEquals("Plano de aula",title.getText().toString());assertEquals("1,5%",value.getText().toString());
             assertTrue(value.getContentDescription().toString().contains(s.unit));
             a.dialog.dismiss();NativeRender.settle();assertEquals(0,a.metric);assertTrue(a.subscription);
+            a.s.pref.edit().remove("short_usage_metric").apply();
             db.execSQL("UPDATE ledger SET short_pp=NULL WHERE task='auxiliar'");
             assertEquals(2,ActivityRows.Selection.shortWindow(a,from,until).metric);
             db.execSQL("UPDATE ledger SET short_pp=0");

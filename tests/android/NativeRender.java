@@ -108,14 +108,15 @@ public class NativeRender {
         if(v instanceof TextView)words.append(((TextView)v).getText()).append('\n');
         if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++)collect(g.getChildAt(i),rows,words);}
     }
-    List<View> rows(){
+    List<View> rows(){return rows("Tokens de saída");}
+    List<View> rows(String unit){
         ArrayList<View> rows=new ArrayList<>();StringBuilder words=new StringBuilder();collect(a.body,rows,words);
         assertFalse(words.toString().contains("Simular"));assertFalse(words.toString().contains("Simulação"));
         for(int i=0;i<ROOTS;i++)assertFalse(words.toString().contains(id(i)));
         for(View r:rows){
             assertTrue(r.isClickable());assertFalse(title(r).isEmpty());
             TextView value=r.findViewWithTag("usage-value");assertNotNull(value);
-            assertTrue(value.getContentDescription().toString().endsWith(" Tokens de saída"));
+            assertTrue(value.getContentDescription().toString().endsWith(" "+unit));
             assertFalse(value.getText().toString().contains("%"));
         }
         return rows;
@@ -250,10 +251,14 @@ public class NativeRender {
         assertTrue(check.toString(),check.toString().contains("Inicial · 6 h"));
         write(content,"accuracy");a.dialog.dismiss();settle();
         a.s.db.execSQL("UPDATE ledger SET pp=CASE WHEN id=? THEN 2.0 ELSE 0.1 END WHERE origin='assinatura'",new Object[]{id(0)});
+        // Other-provider rows have no plan share: automatic mode must not hide them.
+        assertEquals(2,new ActivityRows.Selection(a,BEGIN,NOW,true).metric);
+        a.subscription=true;
+        assertEquals(ActivityRows.WEEKLY,new ActivityRows.Selection(a,BEGIN,NOW,true).metric);
         a.s.estimatedLeft=37.8;a.s.estimatedAt=NOW;a.s.estimateStatus="calibrado";
         a.render(false);settle();StringBuilder amounts=new StringBuilder();collect(a.body,new ArrayList<>(),amounts);
         assertTrue(amounts.toString(),amounts.toString().contains("Uso estimado do limite semanal"));assertTrue(amounts.toString().contains("37,8%"));
-        frame("estimated");a.s.db.execSQL("UPDATE ledger SET pp=NULL");a.s.estimatedLeft=Double.NaN;a.s.estimatedAt=0;
+        frame("estimated");a.subscription=false;a.s.db.execSQL("UPDATE ledger SET pp=NULL");a.s.estimatedLeft=Double.NaN;a.s.estimatedAt=0;
         a.render(true);frame("risk");a.render(false);settle();
         tap("Saldo por instante",MIDNIGHT+43200);
         assertEquals(0,a.page); assertNull(a.dialog);
@@ -388,6 +393,7 @@ public class NativeRender {
         assertSame(held,a.forecast);assertFalse(a.busy);assertTrue(a.message.isEmpty());
         System.out.println("Sync worker PASS: committed chart before network, coalesced taps, skipped repeated load/forecast");
     }
+    @Test public void apiCost() throws Exception { start("390cost",false,false); ApiCostChecks.run(this); }
     @Test public void light() throws Exception{route("390light",false,false);checkWorker();}
     @Test public void dark() throws Exception{route("390dark",true,false);}
     @Test public void narrow() throws Exception{route("320light",false,true);}

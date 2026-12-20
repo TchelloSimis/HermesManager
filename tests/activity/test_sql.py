@@ -40,7 +40,7 @@ class QueryChecks(unittest.TestCase):
     def fetch(self, table='ledger', group=0, sub=False):
         day, bars, hour, rank = self.sql[table, group, sub]
         total = self.db.execute(day, DAY).fetchone()
-        slots = {r[25]:r[:25] for r in self.db.execute(bars, DAY)}
+        slots = {r[-1]:r[:-1] for r in self.db.execute(bars, DAY)}
         selected = self.db.execute(hour, HOUR).fetchone()
         ranked = self.db.execute(rank, HOUR).fetchall()
         self.assertEqual(slots.get(1), selected if selected[6] else None)
@@ -86,6 +86,45 @@ class QueryChecks(unittest.TestCase):
         self.assertEqual(slots[2][17:19],(None,0))
         self.assertEqual(slots[2][24],0)
         self.assertNotIn(0,slots)
+
+    def cost(self, model='gpt-6.3-astra', calls=1, inp=0, out=0, rd=0, wr=0, reason=None):
+        self.db.execute('DELETE FROM ledger')
+        self.put(3601, 1)
+        self.db.execute('UPDATE ledger SET model=?,calls=?,inp=?,outp=?,rd=?,wr=?,reason=?',
+                        (model,calls,inp,out,rd,wr,reason))
+        return self.fetch()[2][25]
+
+    def test_api_price_buckets(self):
+        for model, rates in [
+            ('gpt-6.3-astra-900k',(8,40,.4,10)), ('openai/gpt-6.1-terra-900k',(1,5,.05,1.25)),
+            ('openai/gpt-6.3-astra',(8,40,.4,10)), ('gpt-6.2-astra',(8,40,.4,10)),
+            ('gpt-6.2-sol',(2,10,.1,2.5)), ('gpt-6.1-sol',(2,10,.1,2.5)),
+            ('gpt-6.1-terra',(1,5,.05,1.25)), ('gpt-6-luna',(.1,.5,.01,.125)),
+            ('claude-opus-5-5',(4,20,.2,5)), ('claude-sonnet-5.5',(2,10,.1,2.5)),
+            ('claude-haiku-5-5',(.1,.5,.01,.125))]:
+            with self.subTest(model=model):
+                expected=sum(a*b for a,b in zip(rates,(17,19,23,29)))/1e6
+                self.assertAlmostEqual(self.cost(model,1,17,19,23,29,19),expected,places=12)
+                self.assertAlmostEqual(self.cost(model,1,17,19,23,29,None),expected,places=12)
+
+    def test_tiers_are_per_request(self):
+        self.assertAlmostEqual(self.cost(inp=72000,rd=200000,out=5),(.576+.08+.0002))
+        self.assertAlmostEqual(self.cost(inp=72000,rd=200000,wr=1,out=5),(1.152+.16+.00002+.0003))
+        self.assertAlmostEqual(self.cost(calls=2,inp=72000,rd=200000,wr=1,out=5),(.576+.08+.00001+.0002))
+        self.assertAlmostEqual(self.cost('claude-haiku-5-5',inp=100001),.0500005)
+        self.assertAlmostEqual(self.cost('gpt-6-luna',rd=1),1e-8,places=12)
+
+    def test_no_partial_dollar_totals(self):
+        self.assertEqual(0,self.cost())
+        for args in [dict(model='outro'),dict(model='gpt-6.3-astra-private'),dict(calls=0),
+                     dict(out=None),dict(inp=None),dict(rd=None),dict(wr=None),dict(reason=1),dict(inp=-1)]:
+            with self.subTest(args=args):
+                self.assertIsNone(self.cost(**args))
+        self.cost(out=5000)
+        self.put(3650, 2, origin='outro provedor')
+        self.assertIsNone(self.fetch()[2][25])
+        self.assertEqual(.2,self.fetch(sub=True)[2][25])
+        self.assertIsNone(self.fetch(table='archive')[2][25])
 
     def test_weekly(self):
         self.put(3600,1,pp=.25)

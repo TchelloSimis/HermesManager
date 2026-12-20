@@ -22,20 +22,21 @@ import java.util.function.Consumer
 internal class SessionSheet private constructor(
     private val a: Main,
     private val set: ActivityRows.SetOfRows,
-    private val row: ActivityRows.Row
+    private val row: ActivityRows.Row,
+    rankingMetric: Int?
 ) {
     companion object {
         private const val PAGE = 6
 
-        @JvmStatic fun show(a: Main, set: ActivityRows.SetOfRows, row: ActivityRows.Row) {
-            SessionSheet(a, set, row).open()
+        @JvmStatic @JvmOverloads fun show(a: Main, set: ActivityRows.SetOfRows, row: ActivityRows.Row, rankingMetric: Int? = null) {
+            SessionSheet(a, set, row, rankingMetric).open()
         }
 
         @JvmStatic fun validShare(pp: Double, origins: Int, origin: String?): Boolean =
             pp.isFinite() && pp in 0.0..100.0 && origins == 1 && origin == "assinatura"
     }
 
-    private val usage = SessionUsage(a, set, row)
+    private val usage = SessionUsage(a, set, row, rankingMetric)
     private val limitLabel = if (set.shortWindow) "Uso de 5 h estimado" else "Uso semanal estimado"
     private val scroll = ScrollView(a)
     private val body = a.box(false)
@@ -142,7 +143,11 @@ internal class SessionSheet private constructor(
         text(body, prefix + period + origin, 14, a.muted).tag = "session-period"
     }
 
-    private fun unit(which: Int) = if (which == ActivityRows.WEEKLY) limitLabel else ActivityRows.METRICS[which]
+    private fun unit(which: Int) = when (which) {
+        ActivityRows.WEEKLY -> limitLabel
+        ActivityRows.API_COST -> ApiCost.LABEL
+        else -> ActivityRows.METRICS[which]
+    }
 
     private fun estimate(pp: Double): String =
         if (pp > 0 && pp < .05 || pp > 99.95 && pp < 100) a.percent(pp) else ActivityRows.weekly(a, pp)
@@ -150,6 +155,7 @@ internal class SessionSheet private constructor(
     private fun value(r: ActivityRows.Row, which: Int): String = when {
         !usage.value(r, which).isFinite() -> "Sem dados"
         which == ActivityRows.WEEKLY -> estimate(r.pp)
+        which == ActivityRows.API_COST -> ApiCost.usd(r.usd)
         else -> ActivityRows.count(r.values[if (which == ActivityRows.EVENTS) 0 else which])
     }
 
@@ -179,7 +185,12 @@ internal class SessionSheet private constructor(
         number.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         number.letterSpacing = -.035f
         val field = if (metric == ActivityRows.EVENTS) 0 else metric
-        if (!missing && metric != ActivityRows.WEEKLY) {
+        if (metric == ActivityRows.API_COST) {
+            number.setAutoSizeTextTypeUniformWithConfiguration(14, size, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            number.maxLines = 1
+            text(button, "Estimativa, não cobrança", 14, a.fg)
+        }
+        if (!missing && metric <= ActivityRows.EVENTS) {
             // Only shorten when it really helps. Keep the full count visible and spoken.
             val brief = ActivityRows.compact(row.values[field])
             if (brief != amount) {
@@ -221,7 +232,7 @@ internal class SessionSheet private constructor(
     }
 
     private fun metricOptions() {
-        for (other in intArrayOf(ActivityRows.WEEKLY, 2, 1, 0, 3, 4, 5)) {
+        for (other in intArrayOf(ActivityRows.WEEKLY, ActivityRows.API_COST, 2, 1, 0, 3, 4, 5)) {
             if (other == metric || (other != usage.initial && !usage.value(row, other).isFinite())) continue
             val option = SessionViews.pair(a, a.label(caption(row, other), 15, a.fg),
                 PaceUI.weight(a.label(value(row, other), 15, a.accent), 580))
@@ -400,6 +411,7 @@ internal class SessionSheet private constructor(
 
     private fun counters(parent: LinearLayout, r: ActivityRows.Row) {
         if (set.events) return
+        if (r.usd.isFinite() && metric != ActivityRows.API_COST) fact(parent, ApiCost.LABEL, ApiCost.usd(r.usd))
         if (usage.share && metric != ActivityRows.WEEKLY) fact(parent, limitLabel, value(r, ActivityRows.WEEKLY))
         for (i in 0 until ActivityRows.EVENTS) {
             if (i != metric && r.known[i] > 0) fact(parent, ActivityRows.LABELS[i] + suffix(r, i), value(r, i))
@@ -474,10 +486,11 @@ internal class SessionSheet private constructor(
             }
             if (hasShare) append('\n').append(limitLabel).append(": ").append(estimate(c.getDouble(7)))
         }
-        val col = if (set.events) 8 else 10 + metric
+        val col = if (set.events) 8 else if (metric == ActivityRows.API_COST) c.getColumnIndexOrThrow("api_usd") else 10 + metric
         val amount = when {
             metric == ActivityRows.WEEKLY -> if (hasShare) estimate(c.getDouble(7)) else "Sem dados"
             c.isNull(col) -> "Sem dados"
+            metric == ActivityRows.API_COST -> ApiCost.usd(c.getDouble(col))
             else -> ActivityRows.compact(c.getLong(col))
         }
         val item = a.box(false)

@@ -346,7 +346,6 @@ object ActivityRows {
             }
             body.addView(line, -1, -2)
         }
-        body.addView(a.label(ApiCost.NOTE, 13, a.muted), -1, -2)
         PaceUI.sheet(a, "Ordenar por", body)
     }
 
@@ -572,12 +571,12 @@ object ActivityRows {
             render(a, list, set, s, 0, list.childCount)
             if (!set.preview) {
                 list.addView(link(a, "Totais do período   ›") {
-                    val share = when {
+                    val headline = when {
                         percent -> s.description(a, all) + "\n"
-                        s.metric == API_COST -> s.description(a, all) + "\n" + ApiCost.NOTE + "\n\n"
+                        s.metric == API_COST -> "${ApiCost.LABEL}: ${s.value(a, all, false)}\n"
                         else -> ""
                     }
-                    a.explain("Totais do filtro", share + all.counters(set) + attribution(a, set))
+                    a.explain("Totais do filtro", headline + all.counters(set))
                 }, -1, -2)
             }
         }
@@ -625,10 +624,6 @@ object ActivityRows {
         line.addView(total, if (stack && (origin == null || end > room)) -1 else -2, -2)
         list.addView(controls, -1, -2)
     }
-
-    @JvmStatic fun attribution(a: Main, set: SetOfRows) = if (set.events)
-        "\n\nRegistros do assistente não são chamadas ao modelo."
-    else ""
 
     /** [from, until), in Unix seconds. Neither reads nor writes the activity filters. */
     @JvmStatic fun shortRanking(a: Main, from: Long, until: Long) {

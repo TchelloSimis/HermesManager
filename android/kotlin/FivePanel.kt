@@ -276,7 +276,7 @@ object FivePanel {
                 c.drawLine(2*d,y,w-2*d,y,pen)
             }
             key("Ideal", "referência de ritmo uniforme, pontilhada") { c,w,y -> dots(c,2*d,y,w-2*d,y) }
-            if (usual.isNotEmpty()) key("Habitual", "mediana de ciclos anteriores, tracejada. Não é previsão") { c,w,y ->
+            if (usual.isNotEmpty()) key("Habitual", "mediana de ciclos anteriores, tracejada") { c,w,y ->
                 pen.color = a.muted
                 pen.strokeWidth = 2*d
                 c.drawLine(d,y,8*d,y,pen)

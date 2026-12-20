@@ -16,6 +16,14 @@ final class ApiCostChecks {
             "VALUES(?,'hour',?,?,'chat',?,'assinatura','principal',1,0,?,0,0,?, ?,?,?)",
             new Object[]{AT,agent(0),id(root),model,tokens,tokens,AT,AT,actor});
     }
+    private static void checkCopy(View root, String expected) {
+        StringBuilder labels=new StringBuilder();
+        collect(root,new java.util.ArrayList<>(),labels);
+        String copy=labels.toString();
+        assertTrue(copy,copy.contains(expected));
+        for(String redundant:new String[]{"cobrança","Preços padrão","tarifa curta","Gravação de cache:"})
+            assertFalse(copy,copy.contains(redundant));
+    }
     static void run(NativeRender n) throws Exception {
         PaceFixture a=n.a;
         SQLiteDatabase db=a.s.db;
@@ -23,6 +31,7 @@ final class ApiCostChecks {
         add(db,0,"","gpt-6.1-terra-900k",10000);
         add(db,1,"","openai/gpt-6.3-astra",5000);
         add(db,1,"child","gpt-6-luna",2000);
+        a.s.pref.edit().putString(ActivityRows.key(agent(0),id(1)),"Análise de dados do laboratório").apply();
         a.group=0; a.metric=-1; a.scope=Screen.DAY; a.hour=-1; a.day=DAY;
         ActivityRows.Selection week=new ActivityRows.Selection(a,BEGIN,NOW,true);
         ActivityRows.Selection five=ActivityRows.Selection.shortWindow(a,NOW-18000,NOW);
@@ -45,6 +54,7 @@ final class ApiCostChecks {
         n.reveal(first); n.write(a.dock,"cost-ranking"); press(first);
         View sheet=a.dialog.findViewById(android.R.id.content);
         assertEquals("US$ 0,201",((TextView)sheet.findViewWithTag("session-amount")).getText().toString());
+        checkCopy(sheet,"Custo equivalente de API");
         n.write(sheet,"cost-sheet");press(sheet.findViewWithTag("session-metric"));press(sheet.findViewWithTag("session-metric-2"));
         assertEquals("7.000",((TextView)sheet.findViewWithTag("session-amount")).getText().toString());
         press(sheet.findViewWithTag("session-metric"));press(sheet.findViewWithTag("session-metric-8"));
@@ -53,12 +63,19 @@ final class ApiCostChecks {
         collect(sheet.findViewWithTag("session-items"),new java.util.ArrayList<>(),labels);
         assertTrue(labels.toString(),labels.toString().contains("US$ 0,20"));
         a.dialog.dismiss();settle();
+        press(find(a.body,"Totais do período   ›"));
+        View totals=a.dialog.findViewById(android.R.id.content);
+        checkCopy(totals,"US$ 0,251");
+        n.write(totals,"cost-totals");a.dialog.dismiss();settle();
         press(a.body.findViewWithTag("usage-metric"));
+        View menu=a.dialog.findViewById(android.R.id.content);
+        checkCopy(menu,"Custo equivalente de API");n.write(menu,"cost-options");
         press(a.dialog.findViewById(android.R.id.content).findViewWithTag("usage-option-2"));
         assertEquals(2,a.s.pref.getInt("usage_metric",-1));
         assertEquals(ActivityRows.compact(10000),((TextView)a.body.findViewWithTag("usage-value")).getText().toString());
         ActivityRows.shortRanking(a,NOW-18000,NOW);settle();
         press(a.body.findViewWithTag("short-unit"));
+        checkCopy(a.dialog.findViewById(android.R.id.content),"Custo equivalente de API");
         press(a.dialog.findViewById(android.R.id.content).findViewWithTag("usage-option-8"));
         assertEquals(2,a.metric);
         db.execSQL("UPDATE ledger SET pp=0.5,short_pp=0.25");

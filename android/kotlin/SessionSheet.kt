@@ -188,7 +188,6 @@ internal class SessionSheet private constructor(
         if (metric == ActivityRows.API_COST) {
             number.setAutoSizeTextTypeUniformWithConfiguration(14, size, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             number.maxLines = 1
-            text(button, "Estimativa, não cobrança", 14, a.fg)
         }
         if (!missing && metric <= ActivityRows.EVENTS) {
             // Only shorten when it really helps. Keep the full count visible and spoken.
@@ -496,7 +495,7 @@ internal class SessionSheet private constructor(
         val item = a.box(false)
         val period = ActivityRows.range(a, set, c.getLong(4), c.getLong(5))
         text(item, "$period   ›\n$context", 14, a.fg)
-        text(item, "$amount · ${unit(metric).lowercase(Main.PT)}", 14, a.muted)
+        text(item, if (metric == ActivityRows.API_COST) amount else "$amount · ${unit(metric).lowercase(Main.PT)}", 14, a.muted)
         val full = text(item, info, 14, a.fg)
         full.visibility = GONE
         item.stateDescription = "Recolhido"

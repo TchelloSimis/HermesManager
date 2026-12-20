@@ -1,16 +1,22 @@
 # Hermes Manager
 
-Veja no Android quais conversas, rotinas e subagentes do [Hermes Agent](https://hermes-agent.nousresearch.com/docs/) consomem mais tokens. Com o histórico do plano, o app estima no próprio celular quanto saldo deve sobrar até a próxima renovação.
+Acompanhe no Android quanto resta do seu plano e quais conversas e rotinas do [Hermes Agent](https://hermes-agent.nousresearch.com/docs/) mais consomem. Compare o uso por modelo, por subagente ou pelo custo equivalente de API em dólares.
 
 **[Baixar o APK](https://github.com/TchelloSimis/HermesManager/releases/latest)** · [Instalação manual](docs/SETUP.md) · [Privacidade](SECURITY.md)
 
-![Saldo de 5 horas e da semana, atividade filtrada por hora e consumo de cada participante de uma conversa. Telas com dados de demonstração.](docs/telas.png)
+![Plano semanal e de 5 horas, atividade por hora e custo de uma conversa dividido entre o agente principal e um subagente.](docs/telas.png)
 
-*Exemplo com dados simulados: os dois subagentes geraram 44% dos tokens de saída. Isso não significa que consumiram 44% da franquia.*
+*Dados simulados. Na conversa de US$ 0,201, o agente principal usou US$ 0,20 e o subagente, US$ 0,001.*
 
-Em **Atividade**, escolha um dia no calendário e toque na barra de uma hora para descobrir quais conversas explicam um pico de uso. Abra uma delas para ver o consumo por participante e por modelo.
+Em **Plano**, acompanhe os saldos de 5 horas e da semana. Amplie a curva com dois dedos e toque em um ponto para comparar a previsão com o seu ritmo habitual.
 
-Em **Plano**, acompanhe os limites de 5 horas e da semana separadamente. Amplie o gráfico com dois dedos e toque em um ponto para comparar a previsão com seu uso habitual. Os [percentuais por conversa](docs/ATTRIBUTION.md) são estimativas e só aparecem quando há dados suficientes.
+Em **Atividade**, escolha um dia e toque na barra de uma hora para investigar um pico. Abra uma conversa para ver quanto coube a cada participante e quais modelos ele usou.
+
+### Como as conversas são ordenadas
+
+No modo **Automático**, o app usa o [percentual estimado do plano](docs/ATTRIBUTION.md) quando há estimativas para toda a lista. Caso contrário, compara [quanto os mesmos tokens custariam via API](docs/API_COST.md). Se faltar preço ou algum contador necessário, a prioridade passa para os tokens de saída.
+
+Toque no nome da métrica para mudar a ordem. A lista de 5 horas e a aba Atividade guardam escolhas separadas.
 
 ## Primeira instalação
 

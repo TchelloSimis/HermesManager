@@ -299,7 +299,7 @@ object Screen {
         if (a.stale()) line("Leitura desatualizada", 18, a.error)
         else line(text, 21, if (riskAt > 0) a.error else a.accent)
         if (f != null && future.isNotEmpty() && (f.provisional || !future.containsKey(p.reset))) {
-            line(f.basis.removeSuffix(" · sem garantia"), 15, a.muted)
+            line(f.basis, 15, a.muted)
         }
         if (future.isNotEmpty()) {
             for (t in checkpoints(p.t, a.horizons, future)) {

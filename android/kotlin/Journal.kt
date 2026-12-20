@@ -104,7 +104,6 @@ object Journal {
         a.s.db.rawQuery(sql, args).use { c ->
             if (c.count == 0) return false
             a.line("Tokens registrados", 18)
-            a.line("Contadores do Hermes por intervalo de coleta. Tokens não medem a parcela da franquia.", 14)
             val prefix = if (col == "id") "#" else ""
             while (c.moveToNext()) {
                 a.line("$prefix${c.getString(0)} · ${c.getString(1)}", 17)

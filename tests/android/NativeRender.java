@@ -393,7 +393,7 @@ public class NativeRender {
         assertSame(held,a.forecast);assertFalse(a.busy);assertTrue(a.message.isEmpty());
         System.out.println("Sync worker PASS: committed chart before network, coalesced taps, skipped repeated load/forecast");
     }
-    @Test public void apiCost() throws Exception { start("390cost",false,false); ApiCostChecks.run(this); }
+    @Test public void apiCost() throws Exception { start("390cost",true,false); ApiCostChecks.run(this); }
     @Test public void light() throws Exception{route("390light",false,false);checkWorker();}
     @Test public void dark() throws Exception{route("390dark",true,false);}
     @Test public void narrow() throws Exception{route("320light",false,true);}

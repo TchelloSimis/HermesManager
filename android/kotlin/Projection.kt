@@ -88,7 +88,7 @@ class Projection private constructor(p: Pace) {
                 start == origin && origin - p.begin < 6 * Pace.HOUR -> "Horários semelhantes · ritmo recente incompleto"
                 start == origin -> "Dias semelhantes · faixa experimental"
                 start < p.reset -> "Após ${(start - origin) / Pace.HOUR} h, dias semelhantes · faixa experimental"
-                else -> "Faixa experimental · sem garantia"
+                else -> "Faixa experimental"
             }
         }
         riskAt = crossing(p.left)
@@ -183,7 +183,7 @@ class Projection private constructor(p: Pace) {
             }
             provisional = true
             provisionalSource = "projection-v210:recent-${hours}h"
-            basis = "Provisória · ${blocks.size} períodos de $hours h · sem garantia"
+            basis = "Provisória · ${blocks.size} períodos de $hours h"
             return
         }
     }

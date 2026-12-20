@@ -9,8 +9,6 @@ import java.text.DecimalFormatSymbols
 internal object ApiCost {
     const val VERSION = "2026-12-20"
     const val LABEL = "Custo equivalente de API"
-    const val NOTE = "Estimativa em US$, não uma cobrança. Preços padrão de $VERSION. " +
-        "Para chamadas agrupadas, usamos a tarifa curta. Gravação de cache: 30 min na OpenAI e 5 min na Anthropic."
 
     private data class Rate(val input: Int, val output: Int, val read: Int, val write: Int) {
         fun expression() = "(inp*$input + outp*$output + rd*$read + wr*$write)"

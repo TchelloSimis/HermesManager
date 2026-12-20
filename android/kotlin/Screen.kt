@@ -18,7 +18,6 @@ import java.time.ZoneId
 import java.util.Collections
 import java.util.NavigableMap
 import java.util.SortedSet
-import java.util.TreeMap
 import java.util.TreeSet
 import java.util.function.IntConsumer
 import kotlin.math.abs
@@ -218,6 +217,7 @@ object Screen {
             }
         }
         val note = a.box(false)
+        note.tag = "weekly-outlook"
         val link = a.label("$title   ›", 14, a.fg)
         val answer = a.label(outlook, if (a.narrow()) 19 else 22, ink)
         note.addView(link, -1, -2)
@@ -280,106 +280,7 @@ object Screen {
         a.body.addView(row, -1, -2)
     }
 
-    @JvmStatic fun forecast(a: Main) {
-        val p = a.p
-        if (p.t <= 0) {
-            a.explain("Previsão indisponível", "Sem leitura do plano.")
-            return
-        }
-        val box = a.box(false)
-        fun line(text: String, size: Int, color: Int) = box.addView(a.label(text, size, color), -1, -2)
-        val f = a.forecast
-        val future = if (a.stale()) Collections.emptyNavigableMap() else projected(p, f)
-        val riskAt = if (future.isEmpty()) 0L else f?.riskAt ?: 0L
-        val text = when {
-            future.isEmpty() -> "Sem previsão"
-            riskAt > 0 -> "Saldo pode acabar em ${instant(a, riskAt)}"
-            else -> "Saldo previsto"
-        }
-        if (a.stale()) line("Leitura desatualizada", 18, a.error)
-        else line(text, 21, if (riskAt > 0) a.error else a.accent)
-        if (f != null && future.isNotEmpty() && (f.provisional || !future.containsKey(p.reset))) {
-            line(f.basis, 15, a.muted)
-        }
-        if (future.isNotEmpty()) {
-            for (t in checkpoints(p.t, a.horizons, future)) {
-                val q = future[t] ?: continue
-                val time = if (t == p.reset) "Na renovação" else instant(a, t)
-                line("$time · ${interval(a, q)}", 16, a.fg)
-            }
-        }
-        PaceUI.gap(a, box, 12)
-        line("Última leitura · ${instant(a, p.t)} · ${a.number(p.left)}%", 15, a.fg)
-        line(if (hasWeek(p) && p.reset > a.now()) "Renovação estimada · ${instant(a, p.reset)}"
-            else "Renovação não confirmada", 15, a.fg)
-        if (hasWeek(p)) {
-            PaceUI.gap(a, box, 12)
-            line("Ideal na leitura · ${a.percent(ideal(p, p.t))}", 17, a.fg)
-            if (f != null && !f.usualProvisional) f.usual[p.t]?.let {
-                line("Habitual · ${a.percent(it)}", 15, a.muted)
-            }
-        }
-        accuracy(a, p, box)
-        if (a.stale() && !a.busy) {
-            PaceUI.gap(a, box, 12)
-            box.addView(a.button("Atualizar", true) {
-                a.dialog?.dismiss()
-                a.request("sync")
-            }, -1, -2)
-        }
-        PaceUI.sheet(a, "Renovação", box)
-    }
-
-    class Accuracy {
-        @JvmField var until = 0L
-        @JvmField var count = 0
-        @JvmField var error = 0.0
-    }
-
-    private fun accuracy(a: Main, p: Pace, box: LinearLayout) {
-        val stats = TreeMap<Int, Accuracy>()
-        var latest = 0L
-        var last = ""
-        // A emissão deve preceder o vencimento; nada de pontuar uma reconstrução retrospectiva.
-        val sql = "SELECT f.issued_at,f.h,f.v,u.t,u.u,f.t,f.due,f.m FROM issued f " +
-            "JOIN usage origin ON origin.t=f.t AND origin.r=f.renewal AND f.balance=100.0-origin.u JOIN usage u " +
-            "ON u.t=(SELECT MIN(t) FROM usage WHERE t BETWEEN f.due AND f.due+360) " +
-            "WHERE f.issued_at>=f.t AND f.issued_at<f.due AND u.t<=? AND u.t<f.renewal " +
-            "AND u.r=f.renewal ORDER BY f.t,f.h"
-        a.s.db.rawQuery(sql, arrayOf(p.t.toString())).use { c ->
-            while (c.moveToNext()) {
-                val start = c.getLong(5)
-                val read = c.getLong(3)
-                val horizon = c.getInt(1)
-                if (!p.span(start, read).isFinite()) continue
-                if (horizon !in 1..168 || c.getLong(6) != start + horizon * Pace.HOUR) continue
-                val initial = c.getString(7)?.startsWith("projection-v210:recent-") == true
-                val bucket = stats.getOrPut(2 * horizon + if (initial) 1 else 0) { Accuracy() }
-                val predicted = maxOf(0.0, c.getDouble(2))
-                val seen = 100 - c.getDouble(4)
-                if (read >= latest) {
-                    latest = read
-                    last = "${instant(a, c.getLong(0))} · previsto ${a.percent(predicted)} (+$horizon h)\n" +
-                        "${instant(a, read)} · medido ${a.percent(seen)}"
-                }
-                if (start < bucket.until) continue
-                bucket.until = read
-                bucket.count++
-                bucket.error += abs(predicted - seen)
-            }
-        }
-        if (latest == 0L) return
-        PaceUI.gap(a, box, 12)
-        box.addView(a.label("Erro médio do saldo", 18, a.fg), -1, -2)
-        for ((key, bucket) in stats) {
-            val count = bucket.count
-            val prefix = if (key % 2 == 1) "Inicial · " else ""
-            val comparison = if (count == 1) "comparação" else "comparações"
-            val label = "$prefix${key / 2} h · ${a.fmt(bucket.error / count)} p.p. · $count $comparison"
-            box.addView(a.label(label, 15, a.fg), -1, -2)
-        }
-        box.addView(a.label(last, 14, a.muted), -1, -2)
-    }
+    @JvmStatic fun forecast(a: Main) = ForecastSheet(a).show()
 
     @JvmStatic fun period(a: Main) {
         val options = arrayOf("Escolher data…", "Hoje", "Ciclo atual", "Histórico", "Sem data", "Dias com atividade")

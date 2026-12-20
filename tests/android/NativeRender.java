@@ -247,11 +247,35 @@ public class NativeRender {
         a.s.db.execSQL("INSERT INTO issued VALUES(?,?,?,?,?,?,?,?,?,?)",new Object[]{NOW-21600,NOW-21580,6,NOW,41,"fixture",0,10,RESET,100-a.p.used.get(NOW-21600)});
         a.s.db.execSQL("INSERT INTO issued VALUES(?,?,?,?,?,?,?,?,?,?)",new Object[]{NOW-22500,NOW-22480,6,NOW-900,41,"projection-v210:recent-6h",0,10,RESET,100-a.p.used.get(NOW-22500)});
         a.s.db.execSQL("INSERT INTO issued VALUES(?,?,?,?,?,?,?,?,?,?)",new Object[]{NOW-86400,NOW-86380,24,NOW,99,"fixture",0,10,RESET+604800,80});
-        Screen.forecast(a);settle();capturable(a.dialog.getWindow());View content=a.dialog.findViewById(android.R.id.content);
-        StringBuilder check=new StringBuilder();collect(content,new ArrayList<>(),check);
-        assertTrue(check.toString(),check.toString().contains("6 h · 3,0 p.p. · 1 comparação"));assertFalse(check.toString().contains("24 h · 61"));
-        assertTrue(check.toString(),check.toString().contains("Inicial · 6 h"));
-        write(content,"accuracy");a.dialog.dismiss();settle();
+        View note=a.body.findViewWithTag("weekly-outlook");assertNotNull(note);
+        assertTrue(note.performClick());settle();capturable(a.dialog.getWindow());
+        View content=a.dialog.findViewById(android.R.id.content);
+        String forecastSummary=sheetText(content);
+        assertTrue(forecastSummary,forecastSummary.contains("Saldo previsto") && forecastSummary.contains("Na renovação"));
+        assertTrue(forecastSummary,forecastSummary.contains(Screen.interval(a,a.forecast.future.get(RESET))));
+        assertFalse(forecastSummary,forecastSummary.contains("Erro médio"));
+        View meter=content.findViewWithTag("balance-meter");assertNotNull(meter);
+        TextView range=content.findViewWithTag("forecast-range");assertNotNull(range);
+        assertEquals(1,range.getLineCount());assertEquals(0,range.getLayout().getEllipsisCount(0));
+        assertTrue(range.getLayout().getLineWidth(0)<=range.getWidth()+1);
+        write(content,"forecast");
+        View toggle=find(content,"Detalhes");assertNotNull(toggle);
+        assertTrue(toggle.performClick());settle();
+        String check=sheetText(content);
+        assertTrue(check,check.contains("Erro médio inicial") && check.contains("Erro médio\n"));
+        assertTrue(check,check.contains("Em 6 horas\n3,0 p.p.\n1 comparação"));
+        assertFalse(check,check.contains("Em 24 horas")); // wrong renewal
+        assertTrue(check,check.contains("Medido") && check.contains("41%"));
+        assertTrue(check,check.contains(Screen.interval(a,a.forecast.future.get(NOW+21600))));
+        write(content,"accuracy");
+        ScrollView sheetScroll=(ScrollView)toggle.getParent().getParent();
+        assertTrue(sheetScroll.getPaddingRight()>=sheetScroll.getVerticalScrollbarWidth());
+        sheetScroll.scrollTo(0,sheetScroll.getChildAt(0).getHeight());settle();
+        assertFalse(sheetScroll.canScrollVertically(1));
+        assertTrue(find(content,"Fechar").isShown());
+        write(content,"forecast-end");
+        assertTrue(toggle.performClick());settle();assertEquals(forecastSummary,sheetText(content));
+        a.dialog.dismiss();settle();
         a.s.db.execSQL("UPDATE ledger SET pp=CASE WHEN id=? THEN 2.0 ELSE 0.1 END WHERE origin='assinatura'",new Object[]{id(0)});
         // Other-provider rows have no plan share: automatic mode must not hide them.
         assertEquals(2,new ActivityRows.Selection(a,BEGIN,NOW,true).metric);
@@ -398,6 +422,54 @@ public class NativeRender {
         assertEquals(2,fake.syncs);assertEquals(before,fake.loads);assertEquals(1,fake.inferences);
         assertSame(held,a.forecast);assertFalse(a.busy);assertTrue(a.message.isEmpty());
         System.out.println("Sync worker PASS: committed chart before network, coalesced taps, skipped repeated load/forecast");
+    }
+    private static String sheetText(View v) {
+        StringBuilder words=new StringBuilder();collect(v,new ArrayList<>(),words);return words.toString();
+    }
+    private View forecastDialog() {
+        Screen.forecast(a);settle();return a.dialog.findViewById(android.R.id.content);
+    }
+    @Test public void weeklySheet() throws Exception {
+        start("390weekly",false,true);
+        a.render(true);settle();View sheet=forecastDialog();
+        assertTrue(sheetText(sheet).contains("Saldo pode acabar"));write(sheet,"risk");
+        a.dialog.dismiss();settle();a.render(false);settle();
+        a.displayTime=NOW+901;sheet=forecastDialog();
+        assertTrue(sheetText(sheet).contains("Leitura desatualizada"));
+        assertNull(sheet.findViewWithTag("forecast-range"));assertNotNull(find(sheet,"Atualizar"));
+        a.dialog.dismiss();settle();a.displayTime=NOW;
+        a.forecast=null;sheet=forecastDialog();assertTrue(sheetText(sheet).contains("Sem previsão"));
+        assertNull(sheet.findViewWithTag("forecast-range"));a.dialog.dismiss();settle();
+        a.p.reset=0;sheet=forecastDialog();assertNull(sheet.findViewWithTag("balance-meter"));
+        assertTrue(sheetText(sheet).contains("Não confirmada"));a.dialog.dismiss();settle();
+
+        // One short horizon, ending well before the renewal. All times are São Paulo time.
+        a.s.db.execSQL("DELETE FROM issued");a.s.db.execSQL("DELETE FROM usage");
+        long at=Screen.start(java.time.LocalDate.of(2026,12,20).toEpochDay())+17*3600, reset=at+6*86400+2*3600+21*60;
+        for(int i=16;i>=0;i--)a.s.db.execSQL("INSERT INTO usage VALUES(?,?,?)",
+                new Object[]{at-i*900,8-i*.5,reset});
+        for(int i=4;i>1;i--){
+            long start=at-3600*i;
+            a.s.db.execSQL("INSERT INTO issued VALUES(?,?,?,?,?,?,?,?,?,?)",new Object[]{start,start+180,1,start+3600,
+                    92+(i-1)*2+(i==2?1:2),"projection-v210:recent-6h",0,10,reset,92+i*2});
+        }
+        a.s.db.execSQL("INSERT INTO issued VALUES(?,?,?,?,?,?,?,?,?,?)",new Object[]{at-10800,at-10620,3,at,98,
+                "projection-v210:recent-6h",0,10,reset,98});
+        a.p=new Pace();for(int i=16;i>=0;i--)a.p.add(at-i*900,8-i*.5,reset);
+        a.displayTime=at;assertEquals(at,a.p.t);
+        a.forecast=Projection.make(a.p,new double[3][]);a.forecast.future.clear();
+        a.forecast.future.put(at+21600,new double[]{0,3,7});a.forecast.provisional=true;
+        a.forecast.basis="Provisória · 4 períodos de 6 h";
+        sheet=forecastDialog();String summary=sheetText(sheet);
+        assertTrue(summary,summary.contains("Hoje às 23h") && summary.contains("85% a 92%"));
+        assertTrue(summary,summary.contains("87,1%") && !summary.contains("Na renovação"));
+        assertFalse(summary,summary.contains("períodos") || summary.contains("acima do ideal"));
+        write(sheet,"summary");assertTrue(find(sheet,"Detalhes").performClick());settle();
+        String full=sheetText(sheet);
+        assertTrue(full,full.contains("4 períodos de 6 h") && full.contains("1,7 p.p.") && full.contains("6,0 p.p."));
+        assertTrue(full,full.contains("Previsão das 14:03") && full.contains("98%"));
+        write(sheet,"details");a.dialog.dismiss();settle();
+        sheet=forecastDialog();assertEquals(summary,sheetText(sheet));a.dialog.dismiss();settle();
     }
     @Test public void apiCost() throws Exception { start("390cost",true,false); ApiCostChecks.run(this); }
     @Test public void light() throws Exception{route("390light",false,false);checkWorker();}

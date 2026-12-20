@@ -245,15 +245,17 @@ final class AccuracyChecks {
             Screen.forecast(a);
             NativeRender.settle();
             StringBuilder text = new StringBuilder();
+            NativeRender.press(NativeRender.find(a.dialog.findViewById(android.R.id.content), "Detalhes"));
             NativeRender.collect(a.dialog.findViewById(android.R.id.content), new ArrayList<>(), text);
-            assertTrue(text.toString(), text.toString().contains("1 h · 1,0 p.p. · 2 comparações"));
+            assertTrue(text.toString(), text.toString().contains("Em 1 hora\n1,0 p.p.\n2 comparações"));
             a.dialog.dismiss();NativeRender.settle();
             // Origin overwritten by a restored balance in the same second. The new
             // path to the target is continuous but the old issue no longer applies.
             db.execSQL("UPDATE usage SET u=0 WHERE t=?",new Object[]{from});
             a.p=a.s.load();Screen.forecast(a);NativeRender.settle();text.setLength(0);
+            NativeRender.press(NativeRender.find(a.dialog.findViewById(android.R.id.content), "Detalhes"));
             NativeRender.collect(a.dialog.findViewById(android.R.id.content), new ArrayList<>(), text);
-            assertTrue(text.toString(),text.toString().contains("1 h · 1,0 p.p. · 1 comparação"));
+            assertTrue(text.toString(),text.toString().contains("Em 1 hora\n1,0 p.p.\n1 comparação"));
             assertFalse(text.toString().contains("2 comparações"));
         } finally {
             a.p = saved;

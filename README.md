@@ -10,6 +10,8 @@ Acompanhe no Android quanto resta do seu plano e quais conversas e rotinas do [H
 
 Em **Plano**, acompanhe os saldos de 5 horas e da semana. Amplie a curva com dois dedos e toque em um ponto para comparar a previsão com o seu ritmo habitual.
 
+Toque na previsão semanal para ver quanto deve restar no horário indicado. A barra mostra o saldo da última leitura e marca o ideal para aquela hora. Em **Detalhes**, consulte a amostra, o erro médio por prazo e a última comparação entre previsão e leitura, quando disponíveis.
+
 A aba **Atividade** reúne todas as origens. Escolha um dia e toque na barra de uma hora para investigar um pico. Abra uma conversa para ver quanto coube a cada participante e quais modelos ele usou.
 
 ### Como as conversas são ordenadas

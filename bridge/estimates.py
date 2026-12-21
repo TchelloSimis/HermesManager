@@ -3,7 +3,6 @@ import sqlite3
 from bisect import bisect_left
 from collections import deque
 from dataclasses import dataclass, field
-from itertools import chain
 from math import fsum
 
 
@@ -430,9 +429,11 @@ def _evidence(c, claude, low, high):
     ttl = policy(c)[1] if claude else None
     until = low
 
+    reason = [None]
     def take(left, right, valid):
         nonlocal row, event, until
         jobs, owners = [], set()
+        reason[0] = 'coverage'
         conflict = not valid or until>left
         while row and row[0]<=right:
             current, row = row, next(ledger,None)
@@ -451,6 +452,7 @@ def _evidence(c, claude, low, high):
             if not conflict:
                 feature = _features(current, claude, ttl)
                 if not feature:
+                    reason[0] = 'ambiguous' if origin!='assinatura' else 'unidentified'
                     conflict = True
                 else:
                     owners.add((agent,sid))
@@ -460,20 +462,14 @@ def _evidence(c, claude, low, high):
                 conflict = True
             event = next(activity,None)
         return None if conflict else jobs
+    take.reason = reason
     return take
 
 
-def _window_shares(c, provider, epoch, stamp, short, progress):
+def _window_shares(c, provider, epoch, stamp, short, progress, status):
     import telemetry
     claude = provider=='anthropic'
-    # A single interval already shows progress. Without that readout the
-    # first possible prediction still needs ten intervals. Claude's shared
-    # scale is not an independent model/operation trial.
-    disclose = progress is not None and not claude
-    minimum = 2 if disclose else 11
-    if (c.execute("select v from pace_meta where k='provider'").fetchone() != (provider,)
-            or not c.execute('select count(*)>0 and min(ok is 1 and t is ?) from coverage', (stamp,)).fetchone()[0]
-            or c.execute('select 1 from reconciliation where ambiguous>0 limit 1').fetchone()):
+    if c.execute("select v from pace_meta where k='provider'").fetchone() != (provider,):
         return {}
     if short:
         # A current renewal implies t > stamp-5h. Tightening the lower
@@ -487,17 +483,19 @@ def _window_shares(c, provider, epoch, stamp, short, progress):
         while start and rows[start-1][2]==rows[start][2] and rows[start-1][1]<=rows[start][1]:
             start -= 1
         rows = rows[start:]
-        if len(rows)<minimum:
-            return {}
         high = rows[-1][0]
     else:
         low = max(epoch+1, stamp-90*86400)
         cursor = c.execute('select t,u,r from samples where t between ? and ? order by t', (low,stamp))
-        prefix = cursor.fetchmany(minimum)
-        if len(prefix)<minimum:
-            return {}
-        rows = chain(prefix, cursor)
+        rows = cursor
         high = stamp
+    if not claude:
+        import groupfit
+        return groupfit.evaluate(c,rows,stamp,short,progress,status,
+            lambda low: _evidence(c,False,low,high),_Trial,_agrees,_regression)
+    if (len(rows)<11 or not c.execute('select count(*)>0 and min(ok is 1 and t is ?) from coverage', (stamp,)).fetchone()[0]
+            or c.execute('select 1 from reconciliation where ambiguous>0 limit 1').fetchone()):
+        return {}
     # Unknown times cannot be excluded by an interval join. Fail closed
     # before ordering the evidence, including rows with NULL endpoints.
     if c.execute('''select 1 from ledger where typeof(first_at)!='integer' or typeof(last_at)!='integer'
@@ -563,23 +561,17 @@ def _window_shares(c, provider, epoch, stamp, short, progress):
         trials.clear()
     if short and max(sum(results.values()), fsum(results.values()))>budget:
         return {}  # guard rounding differences for simultaneous jobs
-    if disclose and trials and prev[2]>stamp:
-        for (model,operation), trial in sorted(trials.items()):
-            if trial.train and model.isascii():  # failed checks leave an empty trial
-                progress.append(('5h' if short else 'week', model, operation,
-                                 len(trial.train), fsum(y for _,y in trial.train),
-                                 len(trial.checks), trial.ready()))
     return results
 
 
-def shares(c, provider, epoch, stamp, short: bool, *, progress=None) -> dict[int,float]:
+def shares(c, provider, epoch, stamp, short: bool, *, progress=None, status=None) -> dict[int,float]:
     """Estimated percentage points keyed by private ledger rowid, never a balance."""
     if (provider not in ('codex','anthropic') or type(short) is not bool
             or provider=='anthropic' and not short or type(epoch) is not int
             or type(stamp) is not int or not 0<epoch<stamp):
         return {}
     try:
-        return _window_shares(c,provider,epoch,stamp,short,progress)
+        return _window_shares(c,provider,epoch,stamp,short,progress,status)
     except sqlite3.OperationalError as exc:
         # Old fixtures may not have all evidence tables. Don't hide other
         # failures such as an interrupted query or an unreadable database.

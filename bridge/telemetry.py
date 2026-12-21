@@ -14,7 +14,7 @@ from contextlib import closing, contextmanager
 FIELDS = 'api_call_count input_tokens output_tokens cache_read_tokens cache_write_tokens reasoning_tokens'.split()
 PUBLIC = 't,span,a,id,k,model,origin,task,calls,inp,outp,rd,wr,reason,first_at,last_at,pp'
 MAIN = (None, '', 'main', 'voice_chat')
-AUX = ('approval','background_review','compression','title_generation','vision')
+AUX = ('approval','background_review','compression','title_generation','vision','prompt_suggestion')
 FIVE_HOURS = 5*3600
 FIVE_STEP = 300
 FIVE_KEEP = 70*86400
@@ -654,6 +654,12 @@ def capture_v2(c,db,name,salt,stamp,cut):
                     continue
                 end=end or stamp
                 start=end if delta[0]==1 and last and task!='session' else max(floor,seen,until)
+                # A new multi-call delta covers (seen, end]. Store the first
+                # admissible integer second, not the already observed boundary.
+                # Never shift raw events, baselines, clipped or same-second rows.
+                if (plan=='codex' and provider=='openai-codex' and task in MAIN+AUX
+                        and last and (delta[0] or 0)>1 and floor<=seen and start==seen<end):
+                    start=seen+1
             else:
                 delta=nums
                 if not start and nums[0]==1 and task!='session':start=end

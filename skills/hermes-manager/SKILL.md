@@ -1,7 +1,7 @@
 ---
 name: hermes-manager
 description: Configure a ponte privada do Hermes Manager no Linux.
-version: 1.3.0
+version: 1.4.0
 platforms: [linux]
 metadata:
   hermes:

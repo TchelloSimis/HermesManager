@@ -43,8 +43,8 @@ object PlanUse {
         fun draw() {
             page.removeAllViews()
             val window = if (short) five(a) else week(a)
-            if (training) calibration(a, page, short)
-            else if (window == null) page.addView(a.label("Sem leitura atual", 16, a.muted), -1, -2)
+            if (window == null) page.addView(a.label("Sem leitura atual", 16, a.muted), -1, -2)
+            else if (training) calibration(a, page, short)
             else conversations(a, page, window, short)
         }
         PaceUI.gap(a, body, 12)
@@ -63,6 +63,24 @@ object PlanUse {
         body.addView(page, -1, -2)
         draw()
         PaceUI.sheet(a, "Uso do plano", body)
+        // The plan behind a modal waits for dismissal before refreshing. Retire
+        // this sheet's readings and progress at the actual window boundary too.
+        val deadlines = listOfNotNull(week(a)?.let { a.p.reset }, five(a)?.let { a.five?.reset }).distinct().sorted()
+        val expiry = object : Runnable, View.OnAttachStateChangeListener {
+            var index = 0
+            override fun run() {
+                val now = a.now()
+                while (index < deadlines.size && deadlines[index] <= now) {
+                    index++
+                    draw()
+                }
+                if (index < deadlines.size) body.postDelayed(this, (deadlines[index] - now) * 1000L)
+            }
+            override fun onViewAttachedToWindow(v: View) = run()
+            override fun onViewDetachedFromWindow(v: View) { v.removeCallbacks(this) }
+        }
+        body.addOnAttachStateChangeListener(expiry)
+        if (body.isAttachedToWindow) expiry.run()
     }
 
     private fun tabs(a: Main, left: String, right: String, first: String, second: String,
@@ -223,12 +241,61 @@ object PlanUse {
         PaceUI.gap(a, page, 12)
     }
 
+    private fun groupProgress(a: Main, page: LinearLayout, group: Calibration.Group, short: Boolean) {
+        val state = when (group.reason) {
+            "active" -> "Ativa"
+            "collecting" -> "Em treino"
+            "validating" -> "Em validação"
+            "unstable" -> "Instável"
+            else -> "Pendente"
+        }
+        val reason = when (group.reason) {
+            "ambiguous" -> "Há registros sem origem de pagamento confirmada."
+            "coverage" -> "Faltam dados de atividade. Sincronize novamente."
+            "insufficient" -> if (group.train < 6) "Faltam períodos com tarefas simultâneas."
+                else "Faltam períodos com mais uso ou variação entre tarefas."
+            "unstable" -> "As estimativas divergiram do uso observado. É preciso validar de novo."
+            "unidentified" -> "Ainda não é possível separar o consumo de cada tarefa."
+            "no_activity" -> "Nenhuma atividade da assinatura nesta janela."
+            "collecting" -> if (short) "Cada bloco reúne 15 min de atividade." else "Cada bloco reúne 2 h de atividade."
+            else -> null
+        }
+        val heading = a.label("Estimativa em grupo", 18, a.fg).apply { isAccessibilityHeading = true }
+        pair(a, page, heading, state, "plan-group-state", a.accent)
+        if (reason != null) {
+            PaceUI.gap(a, page, 6)
+            page.addView(a.label(reason, 15, a.muted).apply { tag = "plan-group-reason" }, -1, -2)
+        }
+        fun stat(label: String, count: Int, tag: String, minimum: Int = 0) {
+            PaceUI.gap(a, page, 8)
+            val value = if (count < minimum) "$count de $minimum" else count.toString()
+            pair(a, page, a.label(label, 15, a.muted), value, "plan-group-$tag")
+        }
+        if (group.train > 0 || group.checks > 0 || group.reason == "collecting") {
+            stat("Blocos de treino", group.train, "train", 6)
+            stat("Blocos de validação", group.checks, "checks", 3)
+        }
+        if (group.active || group.assigned > 0) stat("Blocos atribuídos no histórico", group.assigned, "assigned")
+        if (group.excluded > 0) stat("Blocos excluídos", group.excluded, "excluded")
+        if (group.disagreements > 0) stat("Divergências", group.disagreements, "disagreements")
+    }
+
     private fun calibration(a: Main, page: LinearLayout, short: Boolean) {
         val codex = a.s.planProvider == "codex"
         val entries = if (codex) Calibration.read(a, short) else null
+        val group = if (codex) Calibration.group(a, short) else null
+        if (group != null) {
+            groupProgress(a, page, group, short)
+            if (entries.isNullOrEmpty()) return
+            divider(a, page)
+            page.addView(PaceUI.weight(a.label("Tarefas isoladas", 16, a.fg), 600).apply {
+                isAccessibilityHeading = true
+            }, -1, -2)
+            PaceUI.gap(a, page, 8)
+        }
         if (entries.isNullOrEmpty()) {
             val version = a.bridgeVersion
-            val supported = codex && (entries != null || version == "1.3.0" || Releases.newer(version, "1.3.0"))
+            val supported = codex && (version == "1.3.0" || Releases.newer(version, "1.3.0"))
             val state = if (supported) "Sem amostras disponíveis" else "Calibração indisponível"
             page.addView(a.label(state, 16, a.muted), -1, -2)
             return
@@ -247,7 +314,7 @@ object PlanUse {
                 "compression" -> "Compactação"
                 "title_generation" -> "Geração de título"
                 "vision" -> "Visão"
-                else -> e.operation
+                else -> "Outra tarefa"
             }
             page.addView(a.label(operation, 15, a.muted), -1, -2)
             fun stat(label: String, value: String, tag: String) {

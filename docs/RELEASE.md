@@ -1,12 +1,11 @@
-# Hermes Manager 1.4.0
+# Hermes Manager 1.5.0
 
-Bridge: 1.3.0
+Bridge: 1.4.0
 
-- A previsão de 24 h também pode usar o Chronos-3 Mini. Com histórico suficiente, acompanhe o saldo previsto para 72 h, 96 h e até a renovação semanal.
-- Em **Ajustes → Previsões**, consulte os prazos ativos e o histórico necessário para os demais. A janela de 5 h só aparece nas previsões quando há uma leitura válida dessa janela.
-- **Uso do plano** mostra as estimativas por conversa, a parte sem atribuição e o progresso da calibração. Conversas sem estimativa ficam apenas na contagem nessa ficha.
-- Ajustes reúne oito paletas, sincronização e teste local do Chronos-3 Mini. Um ponto na engrenagem indica uma nova versão. A busca automática consulta o GitHub ao iniciar e ao entrar em Ajustes; pode ser desligada em **Atualizações**.
+- O Chronos-3 Mini agora prevê diretamente o consumo em 72 h, 96 h e até a renovação semanal, além de 6, 24 e 48 h. Quando há histórico pessoal comparável, o app ajusta o peso de cada método conforme o erro observado naquele prazo.
+- **Uso do plano → Calibração** mostra o progresso e os motivos que impedem uma estimativa. A ponte também avalia períodos com várias tarefas e reconhece sugestões de próxima mensagem como atividade auxiliar.
+- A janela de 5 h continua independente. A ordenação automática mantém o custo equivalente de API quando há preços completos e falta o percentual do plano.
 
-Instale o APK sobre a versão anterior. Para acompanhar a calibração por modelo, atualize também a ponte para 1.3.0, sem refazer o vínculo.
+Atualize o APK sem desinstalar. Para receber os novos indicadores, use a ponte 1.4.0. Preserve o vínculo e o histórico do computador.
 
-Android 11 ou superior · `br.com.tchello.pace` · `versionCode 24` · [Instalação](SETUP.md) · [Atualizações](UPDATES.md)
+Android 11 ou superior · `br.com.tchello.pace` · `versionCode 25` · [Instalação](SETUP.md) · [Atualizações](UPDATES.md)

@@ -65,8 +65,10 @@ internal class ForecastSheet(private val a: Main) {
             // The final available interval need not reach the renewal.
             val end = future.lastKey()
             summary(target(end), Screen.interval(a, future.getValue(end)))
-            if (f.provisional) pair(details, "Amostra", f.basis.removePrefix("Provisória · "))
-            else {
+            if (f.provisional) {
+                pair(details, "Amostra", f.basis.removePrefix("Provisória · "))
+                if (a.engine.contains("indisponível")) details.addView(a.label("Chronos-3 Mini indisponível", 15, a.muted))
+            } else {
                 if (f.sources.isNotEmpty()) pair(details, "Fonte", a.engine)
                 details.addView(a.label(f.basis, 15, a.muted), -1, -2)
             }
@@ -78,6 +80,18 @@ internal class ForecastSheet(private val a: Main) {
                     pair(details, "$hours h · ${target(at)}", Screen.interval(a, future.getValue(at)))
                 }
             }
+        }
+        if (f != null && future.isEmpty() && a.engine.contains("indisponível")) {
+            body.addView(a.label("Chronos-3 Mini indisponível", 15, a.muted))
+        }
+        if (f != null && f.weights.isNotEmpty()) {
+            heading("Peso do Chronos-3 Mini")
+            for ((h, weight) in f.weights) {
+                val label = if (h == 0) "Renovação" else "$h h"
+                val count = if (weight.count == 1) "1 comparação" else "${weight.count} comparações"
+                pair(details, label, "${a.percent(100 * weight.mini)} · $count")
+            }
+            details.addView(a.label("O histórico recebe o restante. Com menos de três comparações por prazo, os pesos são iguais.", 14, a.muted), -1, -2)
         }
         balance()
         if (Screen.hasWeek(p) && p.reset > a.now()) pair(body, "Renovação estimada", dated(p.reset))

@@ -26,8 +26,8 @@ Toque no nome da métrica para mudar a ordem. A lista de 5 horas e a aba Ativida
 
 ### Ajustes
 
-- **Previsões** mostra os prazos já calculados e quando os demais podem começar, se a coleta continuar sem interrupções. No plano semanal, o Chronos-3 Mini fornece estimativas de 6, 24 e 48 horas. Com dias comparáveis, a [projeção](docs/FORECASTS.md) pode alcançar 72 e 96 horas e a renovação. Os prazos que não cabem no ciclo não atravessam a renovação.
-- **Uso do plano** separa consumo observado e [atribuição estimada](docs/ATTRIBUTION.md). A aba **Calibração** acompanha as amostras e as verificações por modelo e operação. A atividade sem estimativa permanece na lista completa de conversas.
+- **Previsões** mostra os prazos já calculados e quando os demais podem começar, se a coleta continuar sem interrupções. Na semana, o Chronos-3 Mini calcula o consumo em 6, 24, 48, 72 e 96 horas e até a renovação. A [previsão](docs/FORECASTS.md) combina esses resultados com seu histórico quando há dias comparáveis. Os pesos se ajustam conforme o erro de cada método em cada prazo.
+- **Uso do plano** separa consumo observado e [atribuição estimada](docs/ATTRIBUTION.md). A aba **Calibração** mostra o progresso e o que impede uma estimativa, inclusive quando várias tarefas coincidem. A atividade sem estimativa permanece na lista completa de conversas.
 - **Chronos-3 Mini** executa um teste local do modelo e mostra o tempo de processamento.
 - Escolha **Sistema**, **Claro** ou **Escuro** e uma das oito opções de cor. A engrenagem sinaliza novas [versões do aplicativo](docs/UPDATES.md). Você pode desligar a busca automática em **Atualizações**.
 

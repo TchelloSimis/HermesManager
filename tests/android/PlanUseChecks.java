@@ -68,6 +68,7 @@ public final class PlanUseChecks {
             a.s.planProvider = "codex";
             a.bridgeVersion = "1.3.0";
             db.execSQL("DELETE FROM calibration");
+            db.execSQL("DELETE FROM attribution_v2");
             db.execSQL("INSERT OR REPLACE INTO subscription_plan(single,provider) VALUES(1,'codex')");
             db.execSQL("INSERT OR REPLACE INTO last_good(single,at) VALUES(1,?)", new Object[]{t});
             db.execSQL("INSERT OR REPLACE INTO pace2(single,epoch,collected) VALUES(1,?,?)", new Object[]{t-300,t});
@@ -96,10 +97,24 @@ public final class PlanUseChecks {
             assertTrue(words(v).contains("4 de 6") && words(v).contains("1 de 6 p.p."));
             value(v,"plan-state","Ativo");
             value(v,"plan-checks","3");
+            assertNull(v.findViewWithTag("plan-group-state"));
             capture.write(v,"plan-calibration");
             assertTrue(v.findViewWithTag("plan-conversations").performClick());
             value(v,"plan-rest","9%");
             capture.write(v,"plan-conversations");
+            db.execSQL("INSERT INTO attribution_v2 VALUES(?,?,?,0,'validating',6,1,0,2,0,0)",
+                new Object[]{t-300,t,t+3600});
+            assertTrue(v.findViewWithTag("plan-calibration").performClick());
+            value(v,"plan-group-state","Em validação");
+            value(v,"plan-group-train","6");
+            value(v,"plan-group-checks","1 de 3");
+            value(v,"plan-group-excluded","2");
+            value(v,"plan-state","Ativo");
+            assertTrue(words(v).contains("Tarefas isoladas"));
+            assertFalse(words(v).contains("Bot Chat") || words(v).contains("Oculto"));
+            capture.write(v,"plan-group");
+            assertTrue(v.findViewWithTag("plan-conversations").performClick());
+            db.execSQL("DELETE FROM attribution_v2");
             db.execSQL("DELETE FROM calibration");
             assertTrue(v.findViewWithTag("plan-calibration").performClick());
             assertTrue(words(v).contains("Sem amostras"));
@@ -108,10 +123,32 @@ public final class PlanUseChecks {
             a.p = new Pace();
             a.p.add(t-300,20,t+3600);
             a.p.add(t,31,t+3600);
-            a.s.planProvider = "anthropic";
             TreeMap<Long,Double> history = new TreeMap<>();
             history.put(t-300,100.0); history.put(t,96.0);
             a.five = new FiveHour.Result(t,t+1800,96,false,"",history,new TreeMap<>(),Collections.emptySet());
+            db.execSQL("INSERT INTO attribution_v2 VALUES(?,?,?,0,'active',6,4,1,0,0,1)," +
+                "(?,?,?,1,'unstable',0,0,0,1,1,0)",new Object[]{t-300,t,t+3600,t-300,t,t+1800});
+            v = sheet(a);
+            assertTrue(v.findViewWithTag("plan-calibration").performClick());
+            value(v,"plan-group-state","Ativa");
+            value(v,"plan-group-assigned","1");
+            assertNull(v.findViewWithTag("plan-group-reason"));
+            assertTrue(v.findViewWithTag("plan-short").performClick());
+            value(v,"plan-group-state","Instável");
+            value(v,"plan-group-disagreements","1");
+            assertNull(v.findViewWithTag("plan-group-assigned"));
+            assertFalse(words(v).contains("Sem amostras"));
+            capture.write(v,"plan-group-blocked");
+            for (String reason : new String[]{"coverage","ambiguous","unidentified","insufficient","no_activity","collecting"}) {
+                db.execSQL("UPDATE attribution_v2 SET reason=?,disagreements=0,excluded=0 WHERE short=1",new Object[]{reason});
+                assertTrue(v.findViewWithTag("plan-week").performClick());
+                assertTrue(v.findViewWithTag("plan-short").performClick());
+                assertNotNull(v.findViewWithTag("plan-group-reason"));
+                assertFalse(words(v).contains(reason) || words(v).contains("Bot Chat") || words(v).contains("Oculto"));
+            }
+            value(v,"plan-group-train","0 de 6");
+            a.dialog.dismiss();
+            a.s.planProvider = "anthropic";
             v = sheet(a);
             value(v,"plan-assigned","2%");
             value(v,"plan-before","20%");

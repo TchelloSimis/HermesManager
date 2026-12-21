@@ -85,7 +85,7 @@ class Public(unittest.TestCase):
         self.start('codex')
         with patch.object(b, 'state', return_value=('active','test',0)):
             result=b.api(self.request('status',''))
-            self.assertEqual(result['bridge_version'], '1.3.0')
+            self.assertEqual(result['bridge_version'], '1.4.0')
             bad=self.request('status','');bad['sig']=''
             with self.assertRaises(InvalidSignature):
                 b.api(bad)
@@ -97,7 +97,7 @@ class Public(unittest.TestCase):
             c.execute("update ledger set origin='assinatura',provider='openai-codex'")
             c.execute('insert into samples values(?,?,?)',(self.now,2,self.reset))
             key=c.execute('select rowid from ledger').fetchone()[0]
-            with patch.object(b.estimates,'shares',create=True,side_effect=lambda c,p,e,s,short,*,progress: {key:3.25 if short else 0.75}), \
+            with patch.object(b.estimates,'shares',create=True,side_effect=lambda c,p,e,s,short,*,progress,status: {key:3.25 if short else 0.75}), \
                  patch.object(b.telemetry,'five_extension',return_value={'five_hour':[(self.now-300,0,self.reset),(self.now,4,self.reset)]}), \
                  patch.object(b,'PAGE_BYTES',10000000):
                 import gzip

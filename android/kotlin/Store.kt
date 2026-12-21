@@ -172,7 +172,7 @@ open class Store(ctx: Context) {
         var data = page(cursor)
         if (data.has("expired")) {
             if (data.has("actors") || data.has("short_pp") || data.has("five_hour") || !cursor.startsWith("ledger-") ||
-                data.opt("expired") != true) throw IOException()
+                data.has("calibration") || data.has("attribution_v2") || data.opt("expired") != true) throw IOException()
             SyncImage.expired(db, cursor)
             cursor = request()
             data = page(cursor)
@@ -338,7 +338,17 @@ open class Store(ctx: Context) {
     }
 
     @Throws(Exception::class)
-    open fun mini(x: FloatArray): Array<FloatArray> {
+    open fun mini(x: FloatArray): Array<FloatArray> = runMini(x, null)
+
+    /** Last two rows cover the enclosing hours at the weekly boundary. */
+    @Throws(Exception::class)
+    open fun weeklyMini(x: FloatArray, remainingHours: Int): Array<FloatArray> {
+        require(remainingHours in 1..168)
+        return runMini(x, remainingHours)
+    }
+
+    private fun runMini(x: FloatArray, hours: Int?): Array<FloatArray> {
+        require(x.size == 336)
         val weights = app.assets.openFd("mini.onnx").use { asset ->
             asset.createInputStream().use { input ->
                 input.channel.map(FileChannel.MapMode.READ_ONLY, asset.startOffset, asset.length)
@@ -352,14 +362,22 @@ open class Store(ctx: Context) {
             opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
             env.createSession(weights, opts).use { session ->
                 OnnxTensor.createTensor(env, arrayOf(x)).use { input ->
-                    session.run(mapOf("history" to input)).use { result ->
-                        @Suppress("UNCHECKED_CAST")
-                        val q = result[0].value as Array<FloatArray>
-                        for (row in q) {
-                            if (!(row.size >= 3 && row[0] >= 0 && row[1] >= row[0] &&
-                                    row[2] >= row[1] && row[2].isFinite())) throw IOException()
+                    OnnxTensor.createTensor(env, longArrayOf((hours ?: 48).toLong())).use { remaining ->
+                        val feeds = mapOf("history" to input, "remaining" to remaining)
+                        val outputs = if (hours == null) setOf("q") else linkedSetOf("q", "extended")
+                        session.run(feeds, outputs).use { result ->
+                            fun rows(name: String, expected: Int): Array<FloatArray> {
+                                @Suppress("UNCHECKED_CAST")
+                                val values = result.get(name).orElseThrow { IOException() }.value as Array<FloatArray>
+                                if (values.size != expected || values.any { row ->
+                                    row.size != 3 || !(row[0] >= 0 && row[1] >= row[0] &&
+                                        row[2] >= row[1] && row[2].isFinite())
+                                }) throw IOException()
+                                return values
+                            }
+                            val q = rows("q", 3)
+                            return if (hours == null) q else q + rows("extended", 4)
                         }
-                        return q
                     }
                 }
             }

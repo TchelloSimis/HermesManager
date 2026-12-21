@@ -24,9 +24,10 @@ class ReadinessTest {
         check(summary.active == listOf("1 h", "3 h", "6 h")) { summary }
         val eta = summary.pending.associate { it.label to it.time }
         check(eta.getValue("24 h") == start + 96 * hour && eta["48 h"] == eta["24 h"]) { eta }
-        check(eta.getValue("72 h") == null) { eta }
+        check(eta.getValue("72 h") == eta["24 h"]) { eta } // coincides exactly with reset
         check(eta.getValue("96 h") == null)
-        check(eta.getValue("Até a renovação") != null)
+        check(eta.getValue("Até a renovação") == eta["24 h"])
+        check(summary.pending.first { it.label == "Até a renovação" }.reason == "Chronos-3 Mini")
         check(ForecastReadiness.weekly(p, f, p.t + 901, true, "").pending.isEmpty())
         check(ForecastReadiness.weekly(p, f, p.t, false, "").pending.none { it.reason.contains("Chronos") })
     }

@@ -174,7 +174,7 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
                             visible = Analysis(pace = data)
                             publish(session, visible, Loading(progress, false))
                         }
-                        analyzeWeek(s, data, horizons, success)
+                        analyzeWeek(s, data, horizons, success, clock)
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -222,14 +222,15 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun analyzeWeek(s: Store, data: Pace, horizons: IntArray, success: Boolean): Analysis {
+    private suspend fun analyzeWeek(s: Store, data: Pace, horizons: IntArray, success: Boolean, clock: Clock): Analysis {
         val pred = arrayOfNulls<DoubleArray>(3)
         var unavailable = false
-        val x = if (data.reset - data.t in 6 * Pace.HOUR..Pace.WEEK) data.context() else null
+        val remaining = data.reset - data.t
+        val x = if (remaining in 1..Pace.WEEK) data.context() else null
         coroutineContext.ensureActive()
         val outputs = if (x != null && s.hasMini()) {
             try {
-                memoMini(s, x)
+                memoMini(s, x, ((remaining + Pace.HOUR - 1) / Pace.HOUR).toInt())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -241,17 +242,34 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
             }
         } else null
         coroutineContext.ensureActive()
-        val estimate = Projection.weekly(data, outputs, pred)
+        val weights = if (outputs == null) emptyMap() else try {
+            WeeklyJournal.learn(s.db, data, s.epoch, s.planProvider, clock.instant().epochSecond)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            emptyMap() // A metric failure leaves the prior neutral.
+        }
+        val estimate = Projection.weekly(data, outputs, pred, weights)
         val routes = estimate.sources.values
         val model = when {
-            estimate.provisional -> "Previsão inicial"
+            unavailable && estimate.future.isEmpty() -> "Chronos-3 Mini indisponível"
+            unavailable && estimate.provisional -> "Previsão inicial · Mini indisponível"
             unavailable -> "Histórico · Mini indisponível"
+            estimate.provisional -> "Previsão inicial"
             estimate.future.isEmpty() -> "Aguardando histórico"
             routes.none { Main.MINI in it } -> "Histórico pessoal"
             routes.none { Main.PERSONAL in it || "dias-semelhantes" in it } -> "Chronos-3 Mini"
             else -> "Histórico + Chronos-3 Mini"
         }
         if (success && data.t > 0) {
+            coroutineContext.ensureActive()
+            try {
+                WeeklyJournal.issue(s.db, data, s.epoch, s.planProvider, estimate, clock)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: RuntimeException) {
+                // A failed comparison write must not suppress the forecast or its original journal.
+            }
             val issued = if (estimate.provisional) intArrayOf(1, 3, 6) else horizons
             for (h in issued) {
                 coroutineContext.ensureActive()
@@ -264,15 +282,15 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // One serial worker, two contexts: alternating weekly and 5 h must not evict each other.
-    private class Inference(val input: FloatArray, val output: Array<FloatArray>)
+    private class Inference(val input: FloatArray, val output: Array<FloatArray>, val hours: Int?)
     private val memo = ArrayDeque<Inference>(2)
 
-    private fun memoMini(s: Store, input: FloatArray): Array<FloatArray> {
-        memo.firstOrNull { input.contentEquals(it.input) }?.let { return it.output }
-        val output = s.mini(input)
-        require(output.size == 3 && output.all { it.size == 3 })
+    private fun memoMini(s: Store, input: FloatArray, hours: Int? = null): Array<FloatArray> {
+        memo.firstOrNull { hours == it.hours && input.contentEquals(it.input) }?.let { return it.output }
+        val output = if (hours == null) s.mini(input) else s.weeklyMini(input, hours)
+        require(output.size == (if (hours == null) 3 else 7) && output.all { it.size == 3 })
         if (memo.size == 2) memo.removeFirst()
-        memo.addLast(Inference(input.clone(), output))
+        memo.addLast(Inference(input.clone(), output, hours))
         return output
     }
 

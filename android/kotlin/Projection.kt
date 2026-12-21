@@ -15,18 +15,20 @@ class Projection private constructor(p: Pace) {
     @JvmField var usualProvisional = false
     @JvmField var provisionalSource: String? = null
     @JvmField var riskAt = 0L
+    @JvmField val candidates = mutableMapOf<Int, WeeklyBlend.Candidates>()
+    @JvmField val weights = mutableMapOf<Int, WeeklyBlend.Weight>()
     private val origin = p.t
 
     companion object {
         const val PERSONAL = "personal-v2"
-        const val MINI = "chronos-3-mini@452ad96b913e2b78"
+        const val MINI = "chronos-3-mini@c6490685655d2587"
         const val PROJECTED = "projection-v2"
         private val HOURS = intArrayOf(6, 24, 48)
         @JvmStatic fun horizons() = HOURS + intArrayOf(72, 96)
 
         fun combine(hours: Int, personal: DoubleArray?, mini: FloatArray?, pred: Array<DoubleArray?>, j: Int): String {
             val history = personal?.takeIf(::valid)
-            val model = mini?.takeIf { hours in HOURS && it.size == 3 }
+            val model = mini?.takeIf { hours in horizons() && it.size == 3 }
                 ?.let { row -> DoubleArray(3) { row[it].toDouble() } }?.takeIf(::valid)
             pred[j] = when {
                 model == null -> history
@@ -46,26 +48,71 @@ class Projection private constructor(p: Pace) {
             else -> "$source+$PROJECTED:monotone"
         }
 
-        // Só três linhas do ONNX. A continuação reaproveita a última âncora
-        // aceita, nunca uma quarta saída ou uma taxa extrapolada.
-        @JvmStatic fun weekly(p: Pace, outputs: Array<out FloatArray?>?, pred: Array<DoubleArray?>): Projection {
-            val routes = Array(HOURS.size) { i ->
-                val h = HOURS[i]
-                if (p.t > 0 && p.t + h * Pace.HOUR <= p.reset) {
-                    combine(h, p.forecast(h), outputs?.getOrNull(i), pred, i)
-                } else {
-                    pred[i] = null
-                    PERSONAL
+        @JvmStatic fun weekly(p: Pace, outputs: Array<out FloatArray?>?, pred: Array<DoubleArray?>): Projection =
+            weekly(p, outputs, pred, emptyMap())
+
+        private fun quantiles(row: FloatArray?): DoubleArray? = row?.takeIf { it.size == 3 }
+            ?.let { DoubleArray(3) { i -> it[i].toDouble() } }?.takeIf(::valid)
+
+        private fun remaining(rows: Array<out FloatArray?>, seconds: Long): DoubleArray? {
+            val high = quantiles(rows[5]) ?: return null
+            val part = seconds % Pace.HOUR
+            if (part == 0L) return high
+            val low = if (seconds < Pace.HOUR) DoubleArray(3) else quantiles(rows[6]) ?: return null
+            return DoubleArray(3) { low[it] + maxOf(0.0, high[it] - low[it]) * part / Pace.HOUR }
+        }
+
+        @JvmStatic fun weekly(p: Pace, outputs: Array<out FloatArray?>?, pred: Array<DoubleArray?>,
+                              learned: Map<Int, WeeklyBlend.Weight>): Projection {
+            pred.fill(null)
+            val f = Projection(p)
+            val points = TreeMap<Long, DoubleArray>()
+            val routes = TreeMap<Long, String>()
+            val direct = outputs?.takeIf { it.size == 7 }
+            // Legacy callers supply only three rows. Never interpret a stray fourth row as 72 h.
+            val fixed = if (direct != null) horizons() else HOURS
+            val seconds = p.reset - p.t
+            if (p.t > 0 && seconds in 1..Pace.WEEK && p.left > 0) {
+                // For long leads without five intact multi-day windows, the historical
+                // comparator can still use independent days. Never seed it with Mini.
+                val days by lazy { Projection(p).apply { extend(p, p.t, DoubleArray(3), false) } }
+                fun anchor(h: Int, duration: Long, model: DoubleArray?, index: Int) {
+                    val at = p.t + duration
+                    val history = if (h == 0) p.forecastDuration(duration) else p.forecast(h)?.takeIf(::valid)
+                    val personal = history ?: if (duration > 48 * Pace.HOUR && model != null) days.future[at] else null
+                    if (model == null && personal == null) return
+                    val source = if (history == null) "$PROJECTED:dias-semelhantes" else PERSONAL
+                    val q = when {
+                        model == null -> {
+                            routes[at] = source
+                            requireNotNull(personal)
+                        }
+                        personal == null -> {
+                            routes[at] = MINI
+                            model
+                        }
+                        else -> {
+                            routes[at] = "$source+$MINI"
+                            f.candidates[h] = WeeklyBlend.Candidates(personal[1], model[1])
+                            val weight = learned[h] ?: WeeklyBlend.Weight(0, 0.0, 0.0)
+                            f.weights[h] = weight
+                            val share = weight.mini
+                            DoubleArray(3) { personal[it] * (1 - share) + model[it] * share }
+                        }
+                    }
+                    points[at] = q
+                    if (index in pred.indices) pred[index] = q
                 }
+                for ((i, h) in fixed.withIndex()) {
+                    val duration = h * Pace.HOUR
+                    if (duration <= seconds) anchor(h, duration, quantiles(outputs?.getOrNull(i)), i)
+                }
+                if (direct != null && p.reset !in points) anchor(0, seconds, remaining(direct, seconds), 5)
             }
-            val f = make(p, pred)
+            f.project(p, points)
             if (f.future.isEmpty()) return f
             val anchors = TreeMap<Long, String>()
-            for (i in HOURS.indices) {
-                val at = p.t + HOURS[i] * Pace.HOUR
-                val raw = pred[i] ?: continue
-                anchors[at] = issuedSource(routes[i], raw, f.future.getValue(at))
-            }
+            for ((at, raw) in points) anchors[at] = issuedSource(routes.getValue(at), raw, f.future.getValue(at))
             val checks = if (f.provisional) intArrayOf(1, 3, 6) else horizons()
             for (at in checks.map { p.t + it * Pace.HOUR } + f.future.lastKey()) {
                 if (at !in f.future) continue
@@ -85,7 +132,13 @@ class Projection private constructor(p: Pace) {
 
         @JvmStatic
         fun make(p: Pace, pred: Array<out DoubleArray?>?): Projection =
-            Projection(p).apply { project(p, pred) }
+            Projection(p).apply {
+                val points = TreeMap<Long, DoubleArray>()
+                for (i in HOURS.indices) pred?.getOrNull(i)?.takeIf(::valid)?.let {
+                    points[p.t + HOURS[i] * Pace.HOUR] = it
+                }
+                project(p, points)
+            }
 
         private fun valid(q: DoubleArray): Boolean = q.size == 3 && q[0] >= 0 &&
             q[0] <= q[1] && q[1] <= q[2] && q[2].isFinite()
@@ -112,7 +165,7 @@ class Projection private constructor(p: Pace) {
         }
     }
 
-    private fun project(p: Pace, pred: Array<out DoubleArray?>?) {
+    private fun project(p: Pace, points: TreeMap<Long, DoubleArray>) {
         if (origin == 0L) return
         if (p.reset <= origin || p.reset - origin > Pace.WEEK) {
             basis = "Renovação não confirmada"
@@ -130,11 +183,8 @@ class Projection private constructor(p: Pace) {
         if (usual.isEmpty()) earlyHabit(p)
         var start = origin
         var base = DoubleArray(3)
-        for (i in HOURS.indices) {
-            val end = origin + HOURS[i] * Pace.HOUR
+        for ((end, q) in points) {
             if (end > p.reset) break
-            val q = pred?.getOrNull(i) ?: continue
-            if (!valid(q)) continue
             // Horizontes independentes podem divergir. Manter a âncora mais
             // próxima e não permitir que o consumo acumulado diminua.
             val target = DoubleArray(3) { maxOf(base[it], q[it]) }

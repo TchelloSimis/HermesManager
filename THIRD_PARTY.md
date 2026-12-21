@@ -23,12 +23,11 @@ Copyright (c) Microsoft Corporation. [MIT](https://github.com/microsoft/onnxrunt
 
 ## Amazon Chronos-3 Mini (opcional)
 
-[Modelo da Amazon](https://huggingface.co/amazon/chronos-3-mini/tree/beab35ff4ac40b6a0c1c814cc2911c87af64cc2f), Apache License 2.0 (texto em `res/raw/material_license.txt`). Na revisão pública consultada, `model.safetensors` tem SHA-256 LFS `dc42c2b3f18cfac3838af76fc325a54a88ddf44b170268a80f719b133504ca4c`. Essa referência não comprova qual revisão entrou na conversão anterior. Não é um arquivo ONNX.
+[Modelo da Amazon](https://huggingface.co/amazon/chronos-3-mini/tree/beab35ff4ac40b6a0c1c814cc2911c87af64cc2f), Apache License 2.0 (texto em `res/raw/material_license.txt`). Na revisão pública consultada, `model.safetensors` tem SHA-256 LFS `dc42c2b3f18cfac3838af76fc325a54a88ddf44b170268a80f719b133504ca4c`. A exportação 1.5.0 parte desse arquivo e de `config.json` (SHA-256 `3cef5aa4c2a8621292c12b2918b43a817a303efca30af38859726c4245a7b014`) na mesma revisão.
 
-Modificações da variante Mini: exportação em FP32 para ONNX com PyTorch 2.16.0+cpu, opset solicitado 20, entrada `history` [1,336], saída `q` [3,3] para somas de 6, 24 e 48 passos (horas no plano semanal, blocos de cinco minutos na janela curta) (quantis 10/50/90%, não negativos e arredondados). Adaptações na agregação e operações durante a exportação. Remoção de rastros de pilha do exportador antes do empacotamento. Não há pesos neste repositório. Consulte `docs/BUILD.md` para os limites de reprodução.
+Alterações: exportação FP32 para ONNX com PyTorch 2.16.0+cpu e `chronos-forecasting` 3.0.0. A entrada `history` [1,336] recebe o histórico e `remaining` [1] indica o número de horas até a renovação, arredondado para cima. A saída `q` [3,3] mantém os totais de 6, 24 e 48 passos arredondados (passos de 5 minutos na janela curta, horas na semana). `extended` [4,3] calcula totais em 72 h, 96 h e nas duas horas inteiras que delimitam a renovação, sem arredondar a demanda. Os quantis são P10/P50/P90 das somas, limitados inferiormente a zero. As máscaras agregam passos da própria previsão do modelo. O exportador adapta operações e remove metadados de depuração. Não há pesos neste repositório. Consulte [o guia de build](docs/BUILD.md).
 
-- Conversão de origem, não distribuir: `3dcb7ff682f8abb050622c570be95f9c23f4d62aeb91c2b4a6ae64e564ba1674`
-- `mini.onnx` sem rastros, único aceito no APK: `452ad96b913e2b78e32c8f26c511cdd58d57bae9d7e06f68204d7bb619008fc7`
+- `mini.onnx` aceito nesta versão: `c6490685655d25874c7e69b9a4a09cf228e23d615bf4661e78ce355c63ff2927`
 
 ## Infraestrutura Android
 

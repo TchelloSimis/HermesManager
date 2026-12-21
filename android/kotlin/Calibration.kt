@@ -9,13 +9,29 @@ object Calibration {
     data class Entry(val model: String, val operation: String, val train: Int, val pp: Double,
                      val checks: Int, val ready: Boolean)
 
+    data class Group(val reason: String, val train: Int, val checks: Int, val assigned: Int,
+                     val excluded: Int, val disagreements: Int, val active: Boolean)
+
+    fun group(a: Main, short: Boolean): Group? {
+        val sql = "SELECT reason,train,checks,assigned,excluded,disagreements,active FROM attribution_v2 c " +
+            "JOIN pace2 p USING(epoch,collected) JOIN subscription_plan s USING(single) " +
+            "JOIN last_good g USING(single) WHERE p.single=1 AND s.provider='codex' AND g.at=c.collected " +
+            "AND c.short=? AND c.collected<=? AND c.renewal>?"
+        val now = a.now().toString()
+        return a.s.db.rawQuery(sql, arrayOf(if (short) "1" else "0", now, now)).use { c ->
+            if (!c.moveToFirst()) null else Group(c.getString(0), c.getInt(1), c.getInt(2),
+                c.getInt(3), c.getInt(4), c.getInt(5), c.getInt(6) == 1)
+        }
+    }
+
     fun read(a: Main, short: Boolean): List<Entry>? {
         val sql = "SELECT model,operation,train,pp,checks,ready FROM calibration c " +
             "JOIN pace2 p USING(epoch,collected) JOIN subscription_plan s USING(single) " +
             "JOIN last_good g USING(single) WHERE p.single=1 AND s.provider='codex' AND g.at=c.collected " +
-            "AND c.short=? AND c.renewal>? ORDER BY model,operation"
+            "AND c.short=? AND c.collected<=? AND c.renewal>? ORDER BY model,operation"
         val entries = ArrayList<Entry>()
-        a.s.db.rawQuery(sql, arrayOf(if (short) "1" else "0", a.now().toString())).use { c ->
+        val now = a.now().toString()
+        a.s.db.rawQuery(sql, arrayOf(if (short) "1" else "0", now, now)).use { c ->
             while (c.moveToNext()) entries.add(Entry(c.getString(0), c.getString(1), c.getInt(2),
                 c.getDouble(3), c.getInt(4), c.getInt(5) == 1))
         }
@@ -35,6 +51,27 @@ object Calibration {
         is Int -> n.takeIf { it in range } ?: invalid()
         is Long -> n.toInt().takeIf { it.toLong() == n && it in range } ?: invalid()
         else -> invalid()
+    }
+
+    private val reasons = setOf("collecting", "validating", "ambiguous", "coverage", "insufficient",
+        "unstable", "active", "unidentified", "no_activity")
+
+    internal fun decodeGroups(rows: JSONArray): Map<Boolean, Group> {
+        if (rows.length() !in 1..2) invalid()
+        val result = mutableMapOf<Boolean, Group>()
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONArray(i) ?: invalid()
+            if (row.length() != 8) invalid()
+            val short = when (row.opt(0)) { "week" -> false; "5h" -> true; else -> invalid() }
+            val reason = row.opt(1) as? String ?: invalid()
+            val active = row.opt(7) as? Boolean ?: invalid()
+            if (short in result || reason !in reasons || active != (reason == "active")) invalid()
+            fun n(index: Int) = count(row.opt(index), 0..1_000_000)
+            val group = Group(reason, n(2), n(3), n(4), n(5), n(6), active)
+            if ((group.checks > 0 || reason == "validating") && group.train < 6 || active && group.checks < 3) invalid()
+            result[short] = group
+        }
+        return result
     }
 
     internal fun decode(rows: JSONArray): Map<Boolean, List<Entry>> {
@@ -58,6 +95,81 @@ object Calibration {
             entries.add(Entry(model, operation, train, pp, checks, ready))
         }
         return result
+    }
+
+    // Mirror groupfit's chronological boundaries, not its private route tests.
+    // Even a flat meter can train. Gaps interrupt a block; a new cycle or a
+    // correction also clears the fit. Weekly shares may span earlier cycles.
+    private fun evidence(db: SQLiteDatabase, short: Boolean, at: Long, group: Group): Long {
+        val table = if (short) "incoming_five_hour" else "incoming_usage"
+        val value = if (short) "bits" else "u"
+        val share = if (short) "short_pp" else "pp"
+        val duration = if (short) 18_000L else 604_800L
+        val width = if (short) 900L else 7200L
+        val low = at - if (short) duration else 90L * 86400L
+        var renewal = 0L
+        var prev = 0L
+        var used = 0.0
+        var start = 0L
+        var base = 0.0
+        var blocks = 0
+        var assigned = 0
+        val sql = "SELECT first_at,last_at,$share FROM incoming_ledger WHERE origin='assinatura' " +
+            "AND first_at>? ORDER BY first_at"
+        db.rawQuery(sql, arrayOf(low.toString())).use { jobs ->
+            var next = jobs.moveToFirst()
+            db.rawQuery("SELECT t,$value,r FROM $table WHERE t>=? ORDER BY t", arrayOf(low.toString())).use { c ->
+                while (c.moveToNext()) {
+                    val t = c.getLong(0)
+                    val u = if (short) Double.fromBits(c.getLong(1)) else c.getDouble(1)
+                    val reset = c.getLong(2)
+                    val same = reset == renewal && reset > t && reset <= prev + duration && used <= u && u < 100
+                    val continuous = if (short) t / 300 == prev / 300 + 1 && t - prev in 150L..450L
+                        else t - prev in 1L..900L
+                    if (!same || !continuous) {
+                        if (!same) {
+                            blocks = 0
+                            if (short) assigned = 0
+                        }
+                        start = t
+                        base = u
+                    } else if (t - start >= width) {
+                        var count = 0
+                        var estimated = false
+                        while (next && jobs.getLong(0) <= t) {
+                            if (jobs.getLong(0) > start && jobs.getLong(1) <= t) {
+                                count++
+                                if (!jobs.isNull(2)) estimated = true
+                            }
+                            next = jobs.moveToNext()
+                        }
+                        if (count >= 2) {
+                            blocks++
+                            if (estimated && u > base) assigned++
+                        }
+                        start = t
+                        base = u
+                    }
+                    prev = t
+                    used = u
+                    renewal = reset
+                }
+            }
+        }
+        if (renewal <= at || renewal > prev + duration || used >= 100 || short && at - prev > 900) invalid()
+        // Prospective checks may also receive shares. Don't add those counts.
+        if (group.train + group.checks > blocks || group.assigned > assigned) invalid()
+        return renewal
+    }
+
+    internal fun replaceGroups(db: SQLiteDatabase, groups: Map<Boolean, Group>, epoch: Long, at: Long) {
+        db.execSQL("DELETE FROM attribution_v2")
+        for ((short, group) in groups) {
+            val renewal = evidence(db, short, at, group)
+            db.execSQL("INSERT INTO attribution_v2 VALUES(?,?,?,?,?,?,?,?,?,?,?)", arrayOf<Any>(epoch, at,
+                renewal, if (short) 1 else 0, group.reason, group.train, group.checks, group.assigned,
+                group.excluded, group.disagreements, if (group.active) 1 else 0))
+        }
     }
 
     /** Bound the disclosure by the same image's readings and subscription work.

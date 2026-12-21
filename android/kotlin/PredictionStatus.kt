@@ -115,7 +115,7 @@ internal class PredictionStatus private constructor(private val a: Main) {
             a.lifecycleScope.launch {
                 val windows = withContext(Dispatchers.Default) {
                     buildList {
-                        if (week.t > 0 || window == null) add(ForecastReadiness.weekly(week, projection, now, mini, engine))
+                        if (week.t > 0 || window == null) add(ForecastReadiness.weekly(week, projection, now, mini && !engine.contains("indisponível"), engine))
                         if (window != null) add(ForecastReadiness.short(window, now, mini))
                     }
                 }

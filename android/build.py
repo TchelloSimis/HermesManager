@@ -15,7 +15,7 @@ FILES = {
     'LICENSE': (ORT + 'LICENSE', '2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c'),
     'ThirdPartyNotices.txt': (ORT + 'ThirdPartyNotices.txt', 'd8696258afcf9df7827a5e01d6b6d55ee9b461b4e82020f5f48242deb9cc2270'),
 }
-MINI = '452ad96b913e2b78e32c8f26c511cdd58d57bae9d7e06f68204d7bb619008fc7'
+MINI = 'c6490685655d25874c7e69b9a4a09cf228e23d615bf4661e78ce355c63ff2927'
 APACHE = '58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd'
 LIBS = [f'lib/{abi}/lib{name}.so' for abi in ('arm64-v8a', 'x86_64')
         for name in ('onnxruntime', 'onnxruntime4j_jni')]

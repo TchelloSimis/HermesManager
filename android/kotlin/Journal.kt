@@ -24,7 +24,7 @@ object Journal {
                     "saved_ledger", "legacy_detail", "legacy_usage", "legacy_act", "transfer", "receipt",
                     "last_good", "pace2", "incoming_usage", "incoming_act", "incoming_detail",
                     "incoming_archive", "incoming_ledger", "incoming_labels", "five_hour", "incoming_five_hour",
-                    "short_issued"
+                    "short_issued", "weekly_pairs"
                 )) db.execSQL("DROP TABLE IF EXISTS $table")
                 create(db)
                 db.execSQL("PRAGMA user_version=2")
@@ -45,6 +45,7 @@ object Journal {
                 db.execSQL("CREATE TABLE IF NOT EXISTS $table(t INTEGER PRIMARY KEY,bits INTEGER NOT NULL,r INTEGER NOT NULL)")
             }
             ShortAccuracy.setup(db)
+            WeeklyJournal.setup(db)
             SyncImage.setupShares(db)
             db.setTransactionSuccessful()
         } finally {

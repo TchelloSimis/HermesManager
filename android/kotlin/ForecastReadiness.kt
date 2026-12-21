@@ -157,6 +157,7 @@ internal object ForecastReadiness {
                 if (target > p.reset) continue
                 val short = target <= earlyEnd
                 val fits = when {
+                    (h == 0 || h >= 6) && t >= miniAt -> true
                     short -> true
                     h in 1..3 -> false
                     target == anchor -> true
@@ -164,7 +165,7 @@ internal object ForecastReadiness {
                     else -> coverage.reaches(t, anchor, target)
                 }
                 if (fits) {
-                    if (short) initial.add(h)
+                    if (short && (h in 1..3 || t < miniAt)) initial.add(h)
                     first[h] = t
                     it.remove()
                 }
@@ -174,8 +175,8 @@ internal object ForecastReadiness {
             val label = if (h == 0) "Até a renovação" else "$h h"
             val reason = when {
                 h in initial -> "Ritmo recente"
-                h == 0 || h > 48 -> "Dias semelhantes"
                 first[h]?.let { it >= miniAt(it) } == true -> "Chronos-3 Mini"
+                h == 0 || h > 48 -> "Dias semelhantes"
                 else -> "Histórico pessoal"
             }
             pending.add(Slot(label, first[h], reason))
@@ -188,8 +189,9 @@ internal object ForecastReadiness {
         }
         history.add("Dias comparáveis" to "${coverage.days(p.t, D, p.t, true)} de 5")
         val method = when {
+            engine.contains("indisponível") -> engine
             projection?.provisional == true -> "Ritmo recente"
-            active.isEmpty() -> if (engine.contains("indisponível")) "Modelo indisponível" else "Aguardando dados"
+            active.isEmpty() -> "Aguardando dados"
             else -> engine
         }
         return Window(title, active, method, pending, history)

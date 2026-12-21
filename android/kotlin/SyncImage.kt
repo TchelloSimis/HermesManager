@@ -49,6 +49,11 @@ object SyncImage {
                 "PRIMARY KEY(short,model,operation))")
             db.execSQL("DELETE FROM applied")
         }
+        if (scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='attribution_v2'") == 0L) {
+            db.execSQL("CREATE TABLE attribution_v2(epoch INTEGER,collected INTEGER,renewal INTEGER,short INTEGER PRIMARY KEY," +
+                "reason TEXT,train INTEGER,checks INTEGER,assigned INTEGER,excluded INTEGER,disagreements INTEGER,active INTEGER)")
+            db.execSQL("DELETE FROM applied")
+        }
         for (table in arrayOf("ledger", "incoming_ledger")) {
             val names = db.rawQuery("PRAGMA table_info($table)", null).use { c ->
                 buildSet { while (c.moveToNext()) add(c.getString(1)) }
@@ -94,7 +99,8 @@ object SyncImage {
         valid(count(data.opt("frozen")) in now - 90..now + 90)
         valid(job == conditional(epoch, at, generation) && job == request(db))
         valid(keys.none(data::has) && !data.has("actors") && !data.has("short_pp") && !data.has("five_hour") &&
-            !data.has("calibration") && !data.has("image") && !data.has("expired") && !data.has("pace2"))
+            !data.has("calibration") && !data.has("attribution_v2") && !data.has("image") &&
+            !data.has("expired") && !data.has("pace2"))
     }
 
     @JvmStatic
@@ -129,6 +135,8 @@ object SyncImage {
             "UNION ALL SELECT min(first_at)+$FIVE_WINDOW FROM ledger WHERE short_pp IS NOT NULL " +
             "UNION ALL SELECT min(t)+$FIVE_WINDOW FROM five_hour " +
             "UNION ALL SELECT min(renewal)-1 FROM calibration " +
+            "UNION ALL SELECT min(renewal)-1 FROM attribution_v2 " +
+            "UNION ALL SELECT min(t)+$WINDOW FROM weekly_pairs " +
             "UNION ALL SELECT min(t)+$FIVE_WINDOW FROM short_issued)")
 
     @JvmStatic
@@ -136,7 +144,9 @@ object SyncImage {
         val cutoff = now - WINDOW
         // Local-only expiry must not invalidate the remote generation.
         db.execSQL("DELETE FROM calibration WHERE renewal<=$now")
+        db.execSQL("DELETE FROM attribution_v2 WHERE renewal<=$now")
         db.execSQL("DELETE FROM short_issued WHERE t<${fiveCutoff(now)}")
+        db.execSQL("DELETE FROM weekly_pairs WHERE t<$cutoff")
         if (scalar(db, "SELECT count(*) FROM transfer WHERE at<${now - 900}") > 0) discard(db)
         var before = scalar(db, "SELECT total_changes()")
         for (table in arrayOf("usage", "act", "detail", "archive", "forecast", "issued")) {
@@ -332,7 +342,7 @@ object SyncImage {
         val offset = count(page.opt("offset"))
         val sizes = page.optJSONArray("sizes") ?: invalid()
         valid(sizes.length() == keys.size && offset <= total)
-        valid(offset == 0L || !page.has("five_hour") && !page.has("calibration"))
+        valid(offset == 0L || !page.has("five_hour") && !page.has("calibration") && !page.has("attribution_v2"))
         val now = System.currentTimeMillis() / 1000
         val at = count(page.opt("collected"))
         val epoch = count(page.opt("epoch"))
@@ -384,29 +394,50 @@ object SyncImage {
             valid(calibration.length <= 24576 && ':' !in calibration)
         }
         if (page.has("calibration")) loadProgress(page.optJSONArray("calibration") ?: invalid())
-        fun progressPrefix(): String {
-            if (calibration.isEmpty()) return "cal1:-::"
-            val hash = MessageDigest.getInstance("SHA-256").digest(calibration.toByteArray())
-            return "cal1:${Base64.getEncoder().encodeToString(hash)}:$calibration:"
+        var attribution = ""
+        var groups: Map<Boolean, Calibration.Group> = emptyMap()
+        fun loadGroups(rows: JSONArray) {
+            valid(explicitProvider && plan.provider == "codex")
+            groups = Calibration.decodeGroups(rows)
+            attribution = rows.toString()
+            valid(attribution.length <= 256 && ':' !in attribution)
+        }
+        if (page.has("attribution_v2")) loadGroups(page.optJSONArray("attribution_v2") ?: invalid())
+        fun prefix(key: String, payload: String): String {
+            if (payload.isEmpty()) return "$key:-::"
+            val hash = MessageDigest.getInstance("SHA-256").digest(payload.toByteArray())
+            return "$key:${Base64.getEncoder().encodeToString(hash)}:$payload:"
         }
         var oldReader = false
+        var hasCal = true
         var legacy = false
         val five = if (offset == 0L) stageFive(db, page, plan.provider, epoch, at) else {
             db.rawQuery("SELECT sizes,meta,at FROM transfer WHERE single=1", null).use { c ->
                 valid(c.moveToFirst() && sizes.toString() == c.getString(0) && at == c.getLong(2))
                 var stored = c.getString(1) ?: invalid()
-                oldReader = !stored.startsWith("cal1:")
+                fun restore(key: String, limit: Int, load: (JSONArray) -> Unit) {
+                    val raw = stored.substringAfter("$key:").substringAfter(':').substringBefore(':')
+                    valid(raw.length <= limit)
+                    if (raw.isNotEmpty()) load(try { JSONArray(raw) } catch (_: org.json.JSONException) { invalid() })
+                }
+                oldReader = !stored.startsWith("attr2:")
                 if (!oldReader) {
-                    val raw = stored.substringAfter("cal1:").substringAfter(':').substringBefore(':')
-                    valid(raw.length <= 24576)
-                    if (raw.isNotEmpty()) loadProgress(try { JSONArray(raw) } catch (_: org.json.JSONException) { invalid() })
-                    val prefix = progressPrefix()
-                    valid(stored.startsWith(prefix))
-                    stored = stored.removePrefix(prefix)
+                    restore("attr2", 256, ::loadGroups)
+                    val header = prefix("attr2", attribution)
+                    valid(stored.startsWith(header))
+                    stored = stored.removePrefix(header)
+                }
+                hasCal = stored.startsWith("cal1:")
+                valid(oldReader || hasCal)
+                if (hasCal) {
+                    restore("cal1", 24576, ::loadProgress)
+                    val header = prefix("cal1", calibration)
+                    valid(stored.startsWith(header))
+                    stored = stored.removePrefix(header)
                 }
                 // A pre-upgrade checkpoint may have skipped the extension. Finish
                 // the old transfer, but force a new full read before accepting 304s.
-                legacy = oldReader && stored == stamp
+                legacy = !hasCal && stored == stamp
                 if (legacy) "-" else {
                     val digest = stored.removePrefix("five:").substringBefore(':')
                     valid(stored == checkpoint(digest))
@@ -434,7 +465,11 @@ object SyncImage {
         valid(page.opt("more") == (end < total))
         valid(page.opt("next") == if (end < total) "$base$end" else "")
         if (end < total) {
-            val saved = if (legacy) stamp else if (oldReader) checkpoint(five) else progressPrefix() + checkpoint(five)
+            val saved = buildString {
+                if (!oldReader) append(prefix("attr2", attribution))
+                if (hasCal) append(prefix("cal1", calibration))
+                append(if (legacy) stamp else checkpoint(five))
+            }
             db.execSQL("INSERT OR REPLACE INTO transfer VALUES(1,?,?,?,?)",
                 arrayOf("$base$end", sizes.toString(), saved, at))
             return
@@ -481,6 +516,7 @@ object SyncImage {
         }
         for (i in tables.indices) valid(scalar(db, "SELECT count(*) FROM incoming_${tables[i]}") == sizes.getLong(i))
         Calibration.replace(db, progress, epoch, at)
+        Calibration.replaceGroups(db, groups, epoch, at)
         ShortAccuracy.replacing(db, epoch, plan.provider, at, five != "-")
         for (name in tables + "five_hour") {
             db.execSQL("DELETE FROM $name")
@@ -488,6 +524,7 @@ object SyncImage {
             db.execSQL("DELETE FROM incoming_$name")
         }
         db.execSQL("DELETE FROM transfer")
+        WeeklyJournal.replaced(db, epoch, plan.provider)
         for (table in arrayOf("forecast", "issued")) db.execSQL("DELETE FROM $table WHERE t NOT IN (SELECT t FROM usage)")
         // Never score or reissue an old forecast after an in-place origin correction.
         // Preserve its primary key as a tombstone even if the original value returns.

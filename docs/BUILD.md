@@ -29,15 +29,22 @@ As saídas do Gradle ficam em `android/build/outputs/`. O conjunto completo de v
 
 Uma cópia já limpa pode ser extraída de `assets/mini.onnx` do APK oficial depois de conferir a assinatura e os hashes da release. O modelo oficial em `safetensors` não pode ser renomeado para ONNX. Outra exportação pode mudar os resultados e a identificação da previsão. Sem a conversão exata, use a variante padrão.
 
-Se já tiver a conversão de referência de procedência autorizada, prepare uma cópia **fora do repositório**. O original contém caminhos de desenvolvimento em metadados de depuração; não o distribua nem o inclua em APKs. Defina `MINI_ORIGINAL` e `MINI_LIMPO` com caminhos absolutos distintos; o destino deve ser novo. Se recebeu a cópia já limpa por um canal confiável, defina apenas `MINI_LIMPO` e pule a primeira linha.
+Para empacotar a cópia verificada da versão atual, defina `MINI_LIMPO` com o caminho absoluto do arquivo extraído. Use `check` sem o modelo para os testes Robolectric e monte o APK Mini separadamente. O build recusa outro hash e exige que o modelo fique sem compressão para mapeamento direto. O resultado é `android/out/mini-unsigned.apk`.
 
 ```bash
-"${PYTHON:-python3}" -IB android/prepare_mini.py "$MINI_ORIGINAL" "$MINI_LIMPO"
-bash android/build.sh check --mini "$MINI_LIMPO"
+bash android/build.sh check
 bash android/build.sh build --mini "$MINI_LIMPO"
 ```
 
-O preparador só aceita o hash original conhecido e substitui por espaços os valores de `pkg.torch.onnx.stack_trace`, preservando os comprimentos. O build aceita exclusivamente o SHA-256 da cópia limpa, revalida `assets/mini.onnx` **sem compressão** para mapeamento direto e produz `android/out/mini-unsigned.apk`. Um erro explícito de `--mini` nunca muda a variante silenciosamente. Não há download automático de modelos nem garantia de reprodução da conversão a partir do checkpoint público.
+### Exportação local para verificação
+
+O [exportador](../tools/export_mini.py) parte de `config.json` e `model.safetensors` da [revisão fixada](../THIRD_PARTY.md), em diretório separado, sem outros arquivos. Não baixe pesos de terceiros nem use arquivos de vínculo. No ambiente de referência foram usados Python 3.11, PyTorch 2.16.0+cpu, `chronos-forecasting==3.0.0`, `transformers==5.27.1`, `onnx==1.23.2`, `onnxscript==0.7.2`, `onnxruntime==1.32.0` e `numpy==2.4.6`. Com essas bibliotecas já instaladas, indique dois caminhos absolutos fora do repositório:
+
+```bash
+HF_HUB_OFFLINE=1 python3 -IB tools/export_mini.py "$PESOS" "$DESTINO_NOVO"
+```
+
+O script confere os dois insumos, exporta o modelo em CPU, remove metadados e compara as saídas do ONNX com o modelo PyTorch nas mesmas máscaras, incluindo lacunas. A paridade mede a conversão, não o erro da previsão. Uma nova exportação pode diferir entre ambientes. Não troque o hash para contornar uma divergência. Não use o conversor de limpeza de versões anteriores com o modelo novo.
 
 ## Conferência e assinatura
 

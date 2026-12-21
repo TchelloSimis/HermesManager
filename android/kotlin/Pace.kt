@@ -43,13 +43,15 @@ open class Pace {
     @JvmField var cycleStart = 0L
     @JvmField var left = 0.0
     private var previousUsed = 0.0
+    private val deadlines = TreeMap<Long, Long>()
+    internal fun deadline(at: Long) = deadlines.floorEntry(at)?.value
     // Only deadlines that fell between two samples. A floor lookup within
     // MAX_GAP can otherwise borrow the old balance after expiry.
     private val expiresAfter = HashMap<Long, Long>()
 
     internal fun sameSeries(other: Pace) = t == other.t && reset == other.reset &&
         cycleStart == other.cycleStart && used == other.used && breaks == other.breaks &&
-        expiresAfter == other.expiresAfter
+        expiresAfter == other.expiresAfter && deadlines == other.deadlines
 
     open fun add(at: Long, u: Double, renewal: Long) {
         require(at > t && u.isFinite() && u >= 0 && u <= 100) {
@@ -58,7 +60,10 @@ open class Pace {
         // A small correction, a gap and capped silence break a comparison
         // without erasing the beginning of the observed cycle.
         val changed = t == 0L || newCycle(reset, renewal, previousUsed, u)
-        if (changed) cycleStart = at
+        if (changed) {
+            cycleStart = at
+            deadlines[at] = renewal
+        }
         if (t > 0L && reset > t && reset < at) expiresAfter[t] = reset
         if (changed || at - t > MAX_GAP || u < previousUsed || previousUsed >= 100 || renewal <= at) {
             if (t != 0L) {
@@ -164,7 +169,12 @@ open class Pace {
 
     open fun forecast(n: Int): DoubleArray? {
         if (n !in 1..168 || left <= 0) return null
-        val days = windows(t, n * HOUR, t, true)
+        return forecastDuration(n * HOUR)
+    }
+
+    internal fun forecastDuration(seconds: Long): DoubleArray? {
+        if (seconds !in 1..WEEK || left <= 0) return null
+        val days = windows(t, seconds, t, true)
         if (days.size < 5) return null
         days.sortBy { it.total }
         val weight = days.sumOf { it.weight }

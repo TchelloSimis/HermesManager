@@ -37,18 +37,27 @@ final class ActivityChecks {
         assertTrue(d.drag);n.send(end,x+distance*w,y);NativeRender.settle();
         assertNull(a.dialog);assertFalse(d.drag);assertNull(d.settle);
     }
-    static void secondPointer(NativeRender n,float x,float y){
-        MotionEvent.PointerProperties[] props=new MotionEvent.PointerProperties[2];
-        MotionEvent.PointerCoords[] pts=new MotionEvent.PointerCoords[2];
-        for(int i=0;i<2;i++){
-            props[i]=new MotionEvent.PointerProperties();props[i].id=i;props[i].toolType=TOOL_TYPE_FINGER;
-            pts[i]=new MotionEvent.PointerCoords();pts[i].x=x+i*12;pts[i].y=y;
+    static void pointers(NativeRender n,int action,String ids,float y,float... xs){
+        assertEquals(ids.length(),xs.length);
+        PointerProperties[] props=new PointerProperties[xs.length];
+        PointerCoords[] pts=new PointerCoords[xs.length];
+        for(int i=0;i<xs.length;i++){
+            props[i]=new PointerProperties();props[i].id=ids.charAt(i)-'0';props[i].toolType=TOOL_TYPE_FINGER;
+            pts[i]=new PointerCoords();pts[i].x=xs[i];pts[i].y=y;pts[i].pressure=1;
         }
         MotionEvent e=MotionEvent.obtain(n.gestureStart,android.os.SystemClock.uptimeMillis(),
-            ACTION_POINTER_DOWN|(1<<ACTION_POINTER_INDEX_SHIFT),2,props,pts,0,0,1,1,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+            action,xs.length,props,pts,0,0,1,1,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);
         try{assertTrue(n.a.dock.dispatchTouchEvent(e));}finally{e.recycle();}
-        assertFalse(n.a.dock.drag);assertFalse(n.a.dock.eligible);
-        n.send(ACTION_CANCEL,x,y);NativeRender.settle();
+    }
+    static void transfer(NativeRender n,float x,float y,float other){
+        Dock d=n.a.dock;float page=d.active,group=d.groups.fraction;
+        pointers(n,ACTION_POINTER_DOWN|(1<<ACTION_POINTER_INDEX_SHIFT),"07",y,x,other);
+        assertTrue(d.drag && d.eligible);
+        pointers(n,ACTION_MOVE,"70",y,other,x);
+        assertEquals(page,d.active,.001f);assertEquals(group,d.groups.fraction,.001f);
+        pointers(n,ACTION_POINTER_UP|(1<<ACTION_POINTER_INDEX_SHIFT),"70",y,other,x);
+        pointers(n,ACTION_MOVE,"7",y,other);
+        assertEquals(page,d.active,.001f);assertEquals(group,d.groups.fraction,.001f);
     }
     static float pill(ActivityPager pager){
         android.graphics.Bitmap image=NativeRender.draw(pager.strip);
@@ -88,7 +97,15 @@ final class ActivityChecks {
         assertEquals(scroll,a.scroll.getScrollY());assertEquals(36,n.rows().size());assertSame(first,n.rows().get(0));
         n.send(ACTION_DOWN,w-2,y);n.send(ACTION_MOVE,x-.4f*w,y);
         assertFalse(d.drag);assertEquals(1,d.active,0);n.send(ACTION_CANCEL,x,y);
-        n.send(ACTION_DOWN,x,y);n.send(ACTION_MOVE,x-.4f*w,y);secondPointer(n,x-.4f*w,y);
+        n.send(ACTION_DOWN,x,y);n.send(ACTION_MOVE,x-.4f*w,y);
+        transfer(n,x-.4f*w,y,.65f*w);
+        // Lifting a non-owner must not rebase or stop the active pointer.
+        pointers(n,ACTION_POINTER_DOWN,"37",y,.15f*w,.65f*w);
+        pointers(n,ACTION_MOVE,"37",y,.45f*w,.65f*w);assertEquals(.4f,pager.fraction,.001f);
+        pointers(n,ACTION_POINTER_UP,"37",y,.45f*w,.65f*w);
+        pointers(n,ACTION_MOVE,"7",y,.82f*w);assertEquals(.23f,pager.fraction,.001f);
+        pointers(n,ACTION_CANCEL,"7",y,.82f*w);NativeRender.settle();
+        assertFalse(d.drag || d.eligible || d.touching);assertNull(d.tracker);assertNull(a.dialog);
         assertEquals(0,a.group);assertEquals(36,n.rows().size());assertEquals(1,pager.pages.getChildCount());
         n.send(ACTION_DOWN,x,y);n.send(ACTION_MOVE,x,y-40);n.send(ACTION_MOVE,x-.4f*w,y-96);
         assertFalse(d.drag);n.send(ACTION_CANCEL,x,y);NativeRender.settle();assertTrue(a.scroll.getScrollY()>scroll);
@@ -97,12 +114,27 @@ final class ActivityChecks {
         assertEquals(.64f,d.active,.01f);assertEquals(0,pager.fraction,0);
         n.send(ACTION_MOVE,w*.14f,y);MotionProbe.tick(2);assertEquals(1,d.active,0);assertEquals(.36f,pager.fraction,.01f);
         n.send(ACTION_CANCEL,x,y);NativeRender.settle();assertEquals(0,a.group);assertEquals(1,a.page);
-        drag(n,first,-.36f,ACTION_UP);assertEquals(1,a.group);n.total();assertSame(arrival,d.tab(1).motion);
+        n.send(ACTION_DOWN,x,y);n.send(ACTION_MOVE,x-.16f*w,y);transfer(n,x-.16f*w,y,.4f*w);
+        pointers(n,ACTION_MOVE,"7",y,.2f*w);assertEquals(.36f,pager.fraction,.001f);
+        pointers(n,ACTION_UP,"7",y,.2f*w);NativeRender.settle();
+        assertFalse(d.drag || d.eligible || d.touching);assertNull(d.settle);assertNull(a.dialog);
+        assertEquals(1,a.group);n.total();assertSame(arrival,d.tab(1).motion);
         assertEquals(target,pill(pager),2f);assertTrue(NativeRender.find(a.body,"Agentes").isSelected());assertEquals(1,graph(a).activity.period.filter);
         // The top of Atividade always belongs to the root pager, even between groups.
         a.scroll.scrollTo(0,0);NativeRender.settle();float top=d.getPaddingTop()+a.dp(44);
         n.send(ACTION_DOWN,x,top);n.send(ACTION_MOVE,x-.36f*w,top);MotionProbe.tick(2);
-        assertEquals(1.36f,d.active,.01f);n.send(ACTION_CANCEL,x,top);NativeRender.settle();
+        assertEquals(1.36f,d.active,.01f);transfer(n,x-.36f*w,top,.7f*w);
+        pointers(n,ACTION_MOVE,"7",top,.52f*w);assertEquals(1.54f,d.active,.001f);
+        assertTrue(d.tab(1).isSelected());assertFalse(d.tab(2).isSelected());
+        pointers(n,ACTION_CANCEL,"7",top,.52f*w);NativeRender.settle();
+        assertEquals(1f,d.active,0);assertTrue(d.tab(1).isSelected());assertFalse(d.tab(2).playing());
+        float step=d.bar.step(),start=d.bar.getLeft()+d.bar.getPaddingLeft()+1.5f*step;
+        float base=d.bar.getY()+d.bar.getHeight()/2f;
+        n.send(ACTION_DOWN,start,base);n.send(ACTION_MOVE,start+.7f*step,base);
+        transfer(n,start+.7f*step,base,start-.5f*step);
+        pointers(n,ACTION_MOVE,"7",base,start-.7f*step);assertEquals(1.5f,d.active,.001f);
+        pointers(n,ACTION_CANCEL,"7",base,start-.7f*step);NativeRender.settle();
+        assertEquals(1f,d.active,0);assertFalse(d.tab(2).playing());
         assertEquals(1,a.page);assertEquals(1,a.group);assertEquals(refreshes,a.refreshes);
         Explore hours=graph(a);n.reveal(hours);float gy=y(a,hours);
         n.send(ACTION_DOWN,x,gy);n.send(ACTION_MOVE,x-.36f*w,gy);MotionProbe.tick(2);

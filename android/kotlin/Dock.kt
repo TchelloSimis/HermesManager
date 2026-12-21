@@ -46,6 +46,11 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
     @JvmField var active = a.page.toFloat()
     @JvmField var downX = 0f
     @JvmField var downY = 0f
+    private var pointer = MotionEvent.INVALID_POINTER_ID
+    private var offsetX = 0f
+    private var offsetY = 0f
+    private var lastX = 0f
+    private var lastY = 0f
     @JvmField var origin = 0f
     @JvmField var eligible = false
     @JvmField var drag = false
@@ -271,6 +276,7 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
     }
 
     fun cancelSettle() {
+        if (target >= 0) tab(target).cancelArrival()
         target = -1
         groupSettling = false
         val old = settle
@@ -329,6 +335,7 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
         cancelSettle()
         // Toque explícito responde já. No arrasto, aguardar a soltura e a
         // entrada no destino final, sem acionar as abas atravessadas.
+        if (n != a.page) tab(a.page).cancelArrival()
         if (explicit) tab(n).arrive()
         if (!ValueAnimator.areAnimatorsEnabled() || abs(n - active) < .001f) {
             if (!explicit && n != a.page) tab(n).arrive()
@@ -379,7 +386,7 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
     // cada ancestral. Linhas clicáveis comuns cedem apenas ao gesto horizontal.
     fun control(v: View, x: Int, y: Int): Boolean {
         if (v.visibility != VISIBLE || x < 0 || y < 0 || x >= v.width || y >= v.height) return false
-        if (v is Explore || v.tag == "five-chart" || v is SeekBar || v is HorizontalScrollView || v is EditText) return true
+        if (v is ChartGesture || v is SeekBar || v is HorizontalScrollView || v is EditText) return true
         if (v.canScrollHorizontally(-1) || v.canScrollHorizontally(1)) return true
         if (v is TextView && (v.hasSelection() || v.isTextSelectable)) return true
         if (v is ViewGroup) {
@@ -439,9 +446,14 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         if (dead) return false
         val what = e.actionMasked
-        val x = e.x
-        val y = e.y
         if (what == MotionEvent.ACTION_DOWN) {
+            val x = e.x
+            val y = e.y
+            pointer = e.getPointerId(0)
+            offsetX = 0f
+            offsetY = 0f
+            lastX = x
+            lastY = y
             // Não abrir a linha que acaba de aterrissar sob um segundo toque.
             val landing = groupSettling && groups?.inList(this, x, y) == true
             if (groupSettling) settle?.end()
@@ -459,37 +471,56 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
             if (eligible && !onBar) tracker = VelocityTracker.obtain()
         }
         tracker?.addMovement(e)
-        if (what == MotionEvent.ACTION_CANCEL || what == MotionEvent.ACTION_POINTER_DOWN && (eligible || onBar)) {
-            abandon(e)
+        when {
+            what == MotionEvent.ACTION_CANCEL -> abandon(e)
+            what == MotionEvent.ACTION_POINTER_DOWN && eligible -> cancelChild(e)
+            what == MotionEvent.ACTION_POINTER_UP && eligible && e.getPointerId(e.actionIndex) == pointer -> {
+                // Manter o ponto já desenhado, inclusive na cápsula, que usa X absoluto.
+                val next = if (e.actionIndex == 0) 1 else 0
+                pointer = e.getPointerId(next)
+                offsetX = lastX - e.getX(next)
+                offsetY = lastY - e.getY(next)
+                tracker?.clear() // Não aproveitar a velocidade anterior à troca.
+            }
         }
         if (eligible && (what == MotionEvent.ACTION_MOVE || what == MotionEvent.ACTION_UP)) {
-            val dx = x - downX
-            val dy = y - downY
-            val axis = DockMotion.axis(dx, dy, slop)
-            if (onBar && (x < bar.left - slop || x > bar.right + slop || y < bar.top - slop || y > bar.bottom + slop)) {
-                abandon(e)
-            } else if (!drag && axis < 0) {
-                if (onBar) abandon(e) else {
-                    eligible = false
-                    releaseTracker()
-                }
-            } else if (!drag && axis > 0) {
-                cancelChild(e)
-                cancelSettle()
-                origin = active
-                drag = true
-                pageFocus = a.scroll.findFocus()
+            val index = e.findPointerIndex(pointer)
+            if (index < 0) abandon(e) else {
+                lastX = e.getX(index) + offsetX
+                lastY = e.getY(index) + offsetY
+                track(e, lastX, lastY)
             }
-            if (drag) dragTo(x, dx, what == MotionEvent.ACTION_UP)
         }
         val handled = swallowed || super.dispatchTouchEvent(e)
         if (what == MotionEvent.ACTION_UP || what == MotionEvent.ACTION_CANCEL) {
             releaseTracker()
+            pointer = MotionEvent.INVALID_POINTER_ID
             touching = false
             eligible = false
             if (pendingStatus) postOnAnimation(status)
         }
         return handled || eligible || onBar
+    }
+
+    private fun track(e: MotionEvent, x: Float, y: Float) {
+        val dx = x - downX
+        val dy = y - downY
+        val axis = DockMotion.axis(dx, dy, slop)
+        if (onBar && (x < bar.left - slop || x > bar.right + slop || y < bar.top - slop || y > bar.bottom + slop)) {
+            abandon(e)
+        } else if (!drag && axis < 0) {
+            if (onBar) abandon(e) else {
+                eligible = false
+                releaseTracker()
+            }
+        } else if (!drag && axis > 0) {
+            cancelChild(e)
+            cancelSettle()
+            origin = active
+            drag = true
+            pageFocus = a.scroll.findFocus()
+        }
+        if (drag) dragTo(x, dx, e.actionMasked == MotionEvent.ACTION_UP)
     }
 
     private fun dragTo(x: Float, dx: Float, released: Boolean) {
@@ -511,7 +542,7 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
             velocity.computeCurrentVelocity(1000)
             DockMotion.target(
                 if (local) checkNotNull(pager).index.toFloat() else origin, dx, w,
-                velocity.xVelocity, a.dp(32), 4 * ViewConfiguration.get(a).scaledMinimumFlingVelocity
+                velocity.getXVelocity(pointer), a.dp(32), 4 * ViewConfiguration.get(a).scaledMinimumFlingVelocity
             )
         }
         drag = false
@@ -617,6 +648,13 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
             isPressed = false
         }
 
+        fun cancelArrival() {
+            if (!playing()) return
+            motion?.cancel()
+            phase = 0f
+            invalidate()
+        }
+
         fun arrive() {
             if (dead || !ValueAnimator.areAnimatorsEnabled() || playing()) return
             phase = 0f
@@ -668,10 +706,12 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
             invalidate()
         }
 
+        fun glyphScale(): Float = 1f + .04f * emphasis(index, active)
+
         override fun onDraw(c: Canvas) {
             val reduced = !ValueAnimator.areAnimatorsEnabled()
             val f = emphasis(index, active)
-            val side = a.dp(25) * (1 + .055f * f) * (if (reduced) 1f else pressure)
+            val side = a.dp(25) * glyphScale() * (if (reduced) 1f else pressure)
             val ink = Screen.blend(a.accent, a.fg, f)
             paint.color = ink
             glyph.setTint(ink)

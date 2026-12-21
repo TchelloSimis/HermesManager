@@ -75,6 +75,10 @@ public final class MotionProbe {
     void progress(float p){
         Dock d=root();int i=(int)p;int w=d.deck.getWidth();
         check(Math.abs(d.active-p)<.01f,"progress "+p+" actual "+d.active);
+        for(int k=0;k<4;k++){
+            float expected=1f+.04f*Math.max(0f,1f-Math.abs(k-p));
+            check(Math.abs(d.tab(k).glyphScale()-expected)<.0005f,"scale "+k+" at "+p);
+        }
         for(int j=i;j<=Math.ceil(p);j++){
             View page=d.pages[j];check(page!=null && page.isShown() && page.getWidth()==w,"live neighbour "+j);
             check(Math.abs(page.getTranslationX()-(j-p)*w)<2,"page follows finger "+j);
@@ -173,7 +177,13 @@ public final class MotionProbe {
         at(1);check(a.scroll.getScrollY()==saved && d.tab(2).motion==null,"direct drag / restore scroll");
         tap(2);tick(22);check(a.dock==d && d.tab(2).playing() && a.page==2,"Gateway rebuilt mid-arrival");
         tick(22);at(2);retap(2);
-        tap(0);tick(48);at(0);retap(0);
+        d=root(); // Gateway may rebuild the root once its arrival has finished.
+        tap(3);check(d.tab(3).playing(),"explicit arrival");
+        tap(1);check(!d.tab(3).playing() && d.tab(3).phase==0 && d.tab(1).playing(),"superseded arrival");
+        tick(48);at(1);
+        tap(1);check(d.tab(1).playing(),"retap before new target");
+        tap(0);check(!d.tab(1).playing(),"previous tab still moving");
+        tick(48);at(0);retap(0);
         scale(0);press(3);
         Dock.Tab keyboard=root().tab(3);
         check(keyboard.requestFocusFromTouch() && keyboard.isFocused() && !keyboard.isSelected(),"focus independent of selection");

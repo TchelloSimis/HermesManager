@@ -41,6 +41,8 @@ Você precisa de Android 11 ou superior, um computador Linux com o Hermes e Tail
 
 A atividade funciona sem assinatura. Para acompanhar o saldo, [informe as leituras do plano](bridge/PROVIDERS.md). No Codex, a entrada é manual. No Claude, você também pode usar a `statusLine` do Claude Code.
 
+Na [versão 1.5.1](docs/RELEASE.md), você pode continuar o gesto de troca de página com outro dedo.
+
 Já usa o app? Instale o novo APK por cima do anterior para manter o vínculo. A aba **Gateway** avisa quando a ponte precisa de [atualização](docs/UPDATES.md).
 
 [Como compilar](docs/BUILD.md) · [Notas da versão](docs/RELEASE.md) · [Apache 2.0](LICENSE) · [Componentes de terceiros](THIRD_PARTY.md)

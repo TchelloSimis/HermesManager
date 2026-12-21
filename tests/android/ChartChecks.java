@@ -50,6 +50,8 @@ final class ChartChecks {
         send(ACTION_DOWN,"4",left);
         send(ACTION_POINTER_DOWN|(1<<ACTION_POINTER_INDEX_SHIFT),"47",left,right);
         send(ACTION_MOVE,"74",farRight,farLeft);
+        assertFalse(a.dock.eligible || a.dock.drag || a.dock.swallowed);
+        assertEquals(a.page,a.dock.active,0f);
         assertEquals(before/2.0,span(),3);
         assertEquals("pinch focus",px,plot.position(anchor),.3f);
         long held=plot.getWindowStart();

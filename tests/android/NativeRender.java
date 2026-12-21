@@ -330,6 +330,12 @@ public class NativeRender {
         click("Ajustes");assertEquals(3,a.page);frame("settings");assertNull(find(a.body,"Bloquear agora"));
         assertNull(find(a.body,"Saldo estimado"));
         assertNotNull(find(a.body,"Uso do plano"));
+        for(String mode:new String[]{"Sistema","Claro","Escuro"}) {
+            TextView option=(TextView)find(a.body,mode);assertNotNull(mode,option);
+            assertTrue(mode,option.getHeight()>=a.dp(48));
+            assertEquals(mode,mode.equals("Sistema"),option.isSelected());
+            assertEquals(mode,1,option.getLineCount());assertEquals(mode,0,option.getLayout().getEllipsisCount(0));
+        }
         for(String label:new String[]{"Computador","Privacidade","Previsões","Paleta"}) {
             click(label);View sheet=a.dialog.findViewById(android.R.id.content);
             assertNotNull(find(sheet,"Fechar"));String text=sheetText(sheet);
@@ -469,6 +475,8 @@ public class NativeRender {
         a.dialog.dismiss();settle();a.displayTime=NOW;
         for(String theme:new String[]{"Escuro","Claro"}) {
             click(theme);assertEquals(theme.equals("Escuro"),a.dark);
+            assertEquals(theme.equals("Escuro")?2:1,a.s.pref.getInt("appearance",-1));
+            assertEquals(3,a.page);assertTrue(find(a.body,theme).isSelected());
             java.util.Set<Integer> accents=new java.util.HashSet<>();
             for(int i=0;i<8;i++) {
                 click("Paleta");View select=a.dialog.getWindow().getDecorView().findViewWithTag("color-"+i);press(select);
@@ -478,6 +486,8 @@ public class NativeRender {
                 frame("theme-"+theme+"-"+i);
             }
         }
+        click("Sistema");assertEquals(0,a.s.pref.getInt("appearance",-1));
+        assertTrue(a.dark);assertTrue(find(a.body,"Sistema").isSelected());assertEquals(3,a.page);
     }
     @Test public void weeklySheet() throws Exception {
         start("390weekly",false,true);

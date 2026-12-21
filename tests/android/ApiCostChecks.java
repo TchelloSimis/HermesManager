@@ -33,6 +33,13 @@ final class ApiCostChecks {
         PaceFixture a=n.a;
         SQLiteDatabase db=a.s.db;
         db.execSQL("DELETE FROM ledger");
+        add(db,0,"","gpt-5.6-luna",10000);
+        add(db,1,"","openai/gpt-6.3-astra",5000);
+        try(Cursor result=db.rawQuery("SELECT "+ApiCost.INSTANCE.getAggregate()+" FROM ledger",null)) {
+            assertTrue(result.moveToFirst()); assertFalse(result.isNull(0));
+            assertEquals(.212,result.getDouble(0),1e-10);
+        }
+        db.execSQL("DELETE FROM ledger");
         add(db,0,"","gpt-6.1-terra-900k",10000);
         add(db,1,"","openai/gpt-6.3-astra",5000);
         add(db,1,"child","gpt-6-luna",2000);

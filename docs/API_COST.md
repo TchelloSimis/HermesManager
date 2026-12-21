@@ -2,6 +2,8 @@
 
 O app calcula no celular quanto os tokens registrados custariam pelas tarifas padrão de API. A mesma tabela vale para todo o histórico sincronizado. O saldo da assinatura vem das leituras do plano.
 
+Na versão 1.5.2, o histórico também reconhece GPT-5.6 Luna, Terra e Sol. Entrada, saída e leitura seguem a referência local da ponte Codex de 18/12/2026 (respectivamente 0,20/1,20/0,02; 2/12/0,20; 5/30/0,50 em USD por milhão). Gravação e contexto longo usam como hipótese os mesmos multiplicadores dos GPT-6, não uma cobrança observada.
+
 ## Ordenação
 
 Em Automático, cada recorte usa uma única unidade. A primeira escolha é o [percentual estimado da janela](ATTRIBUTION.md) quando todas as parcelas estão disponíveis e o total é válido. Depois vem o equivalente de API se todos os registros tiverem preço. Sem essa cobertura, permanecem os contadores, priorizando a saída. Sem contadores, os registros do assistente continuam disponíveis em Atividade.

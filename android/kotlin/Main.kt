@@ -53,27 +53,15 @@ open class Main : ComponentActivity() {
         @JvmField val PT: Locale = Locale.forLanguageTag("pt-BR")
         @JvmField val SP: ZoneId = Pace.REPORT_OFFSET
         @JvmField val NAMES = arrayOf("Plano semanal", "Atividade", "Gateway", "Ajustes")
-        const val PERSONAL = "personal-v2"
-        const val MINI = "chronos-3-mini@452ad96b913e2b78"
-        const val PROJECTED = "projection-v2"
+        const val PERSONAL = Projection.PERSONAL
+        const val MINI = Projection.MINI
+        const val PROJECTED = Projection.PROJECTED
 
-        // Keep each route's three quantiles together. Mini cannot remove a personal anchor.
-        @JvmStatic fun combine(hours: Int, personal: DoubleArray?, mini: FloatArray?, pred: Array<DoubleArray?>, j: Int): String {
-            if (hours == 24 || mini == null || hours == 48 && personal != null) {
-                pred[j] = personal
-                return PERSONAL
-            }
-            pred[j] = DoubleArray(3) { i ->
-                if (personal == null) mini[i].toDouble() else (personal[i] + mini[i]) / 2
-            }
-            return if (personal == null) MINI else "$PERSONAL+$MINI"
-        }
+        @JvmStatic fun combine(hours: Int, personal: DoubleArray?, mini: FloatArray?, pred: Array<DoubleArray?>, j: Int) =
+            Projection.combine(hours, personal, mini, pred, j)
 
-        @JvmStatic fun issuedSource(source: String, raw: DoubleArray?, shown: DoubleArray?): String = when {
-            raw == null -> "$PROJECTED:dias-semelhantes"
-            raw.contentEquals(shown) -> source
-            else -> "$source+$PROJECTED:monotone"
-        }
+        @JvmStatic fun issuedSource(source: String, raw: DoubleArray?, shown: DoubleArray?) =
+            Projection.issuedSource(source, raw, shown)
 
         @JvmStatic fun terminalJob(result: String?) = result == "replaced" || result == "rejected"
     }
@@ -92,7 +80,7 @@ open class Main : ComponentActivity() {
     @JvmField var q: Array<DoubleArray?> = arrayOfNulls(3)
     @JvmField var five: FiveHour.Result? = null
     @JvmField var shortSelected: Boolean = true
-    @JvmField var horizons = intArrayOf(6, 24, 48)
+    @JvmField var horizons = Projection.horizons()
     @JvmField var pos = IntArray(4)
     @JvmField var open = false
     @JvmField var prompt = false
@@ -230,24 +218,7 @@ open class Main : ComponentActivity() {
     fun palette() {
         val theme = s.pref.getInt("appearance", 0)
         dark = theme == 2 || (theme == 0 && resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
-        fg = c(if (dark) "#efeff9" else "#191b25")
-        bg = c(if (dark) "#14151d" else "#faf9ff")
-        accent = c(if (dark) "#b5c4ff" else "#404f94")
-        panel = c(if (dark) "#21232e" else "#eeedf6")
-        tint = c(if (dark) "#282b37" else "#e6e6f1")
-        soft = c(if (dark) "#29365e" else "#dce2ff")
         error = c(if (dark) "#ffb4ab" else "#a73327")
-        if (Build.VERSION.SDK_INT >= 31) {
-            accent = getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_700)
-            fg = getColor(if (dark) android.R.color.system_neutral1_50 else android.R.color.system_neutral1_900)
-            bg = getColor(if (dark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_10)
-            soft = getColor(if (dark) android.R.color.system_accent1_800 else android.R.color.system_accent1_100)
-            panel = Screen.blend(bg, accent, if (dark) .095f else .055f)
-            tint = Screen.blend(bg, accent, if (dark) .16f else .10f)
-        }
-        disk = if (dark) Screen.blend(tint, fg, .18f) else Color.WHITE
-        muted = Screen.blend(fg, bg, .24f)
-        track = Screen.blend(panel, fg, .17f)
         PaceUI.colors(this)
         window.setBackgroundDrawable(ColorDrawable(bg))
         window.statusBarColor = Color.TRANSPARENT
@@ -292,10 +263,16 @@ open class Main : ComponentActivity() {
         }
     }
 
+    private var checkedAtStart = false
+
     override fun onResume() {
         super.onResume()
         if (open) return
         open = true
+        if (!checkedAtStart) {
+            checkedAtStart = true
+            Releases.startup(this)
+        }
         if (pending != null) return request("pair")
         if (!linked()) return show()
         val elapsed = SystemClock.elapsedRealtime()

@@ -4,7 +4,7 @@ O Hermes Manager é um cliente pessoal, não um serviço multiusuário. Não exp
 
 ## Instalação assistida e avisos de versão
 
-A configuração assistida roda no computador em que o agente tem permissão para trabalhar. Verifique a origem do pacote antes de permitir sua execução. Em particular, uma lista de hashes ao lado de arquivos não comprova a autoria da entrega. Não delegue ao agente o transporte do `pair.json`. A consulta de versões em Ajustes acessa a API pública do GitHub; como em qualquer consulta HTTPS, o serviço pode observar o IP de origem. [Detalhes](docs/UPDATES.md).
+A configuração assistida roda no computador em que o agente tem permissão para trabalhar. Verifique a origem do pacote antes de permitir sua execução. Em particular, uma lista de hashes ao lado de arquivos não comprova a autoria da entrega. Não delegue ao agente o transporte do `pair.json`. A busca automática de versões, ao iniciar o aplicativo e ao entrar em Ajustes, pode ser desativada em **Ajustes → Atualizações**. Tanto ela como a busca manual acessam a API pública do GitHub; como em qualquer consulta HTTPS, o serviço pode observar o IP de origem. [Detalhes](docs/UPDATES.md).
 
 ## O que circula
 

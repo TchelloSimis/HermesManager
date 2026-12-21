@@ -66,11 +66,17 @@ internal class ForecastSheet(private val a: Main) {
             val end = future.lastKey()
             summary(target(end), Screen.interval(a, future.getValue(end)))
             if (f.provisional) pair(details, "Amostra", f.basis.removePrefix("Provisória · "))
-            else if (end != p.reset) details.addView(a.label(f.basis, 15, a.muted), -1, -2)
+            else {
+                if (f.sources.isNotEmpty()) pair(details, "Fonte", a.engine)
+                details.addView(a.label(f.basis, 15, a.muted), -1, -2)
+            }
             val earlier = Screen.checkpoints(p.t, a.horizons, future).headSet(end)
             if (earlier.isNotEmpty()) {
                 heading("Outros horários")
-                for (at in earlier) pair(details, target(at), Screen.interval(a, future.getValue(at)))
+                for (at in earlier) {
+                    val hours = (at - p.t) / Pace.HOUR
+                    pair(details, "$hours h · ${target(at)}", Screen.interval(a, future.getValue(at)))
+                }
             }
         }
         balance()

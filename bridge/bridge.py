@@ -249,7 +249,7 @@ START=re.compile(r'v2-start(?:-([1-9][0-9]{0,17})-([1-9][0-9]{0,17})-([a-f0-9]{3
 PART=re.compile(r'ledger-([a-f0-9]{32})-([1-9][0-9]{0,17})')
 
 
-BRIDGE_VERSION='1.2.0'
+BRIDGE_VERSION='1.3.0'
 PAGE_BYTES=10000000
 
 
@@ -264,8 +264,10 @@ def freeze(c,meta,rows):
     info=dict(meta,image=image,total=total,sizes=sizes,coverage_summary=telemetry.summary(c),pace2=pace2)
     short=telemetry.five_extension(c,pace2.get('provider'),meta['epoch'],meta['collected'])
     provider=pace2.get('provider')
-    weekly=estimates.shares(c,provider,meta['epoch'],meta['collected'],False) if provider=='codex' and sizes[0] and sizes[4] else {}
-    recent=estimates.shares(c,provider,meta['epoch'],meta['collected'],True) if short else {}
+    progress=[]
+    weekly=estimates.shares(c,provider,meta['epoch'],meta['collected'],False,
+                            progress=progress) if provider=='codex' and sizes[0] and sizes[4] else {}
+    recent=estimates.shares(c,provider,meta['epoch'],meta['collected'],True,progress=progress) if short else {}
     # Use the same ordered stream, even for same-time rows. Strip the
     # local database key before serializing the public 17-column rows.
     streams=[(key,c.execute(sql)) for key,sql in queries.items()]
@@ -282,7 +284,9 @@ def freeze(c,meta,rows):
         page=dict(info,offset=pos,more=end<total,next=f'ledger-{image}-{end}' if end<total else '',
                   **telemetry.v2_body(dict(body,ledger=ledger)))
         if recent:page['short_pp']=points
-        if pos==0:page.update(short)
+        if pos==0:
+            page.update(short)
+            if progress:page['calibration']=progress
         encoded=json.dumps(page,separators=(',',':'),allow_nan=False,ensure_ascii=False).encode()
         if len(encoded)>PAGE_BYTES:
             if end-pos<=1:raise ValueError('página grande')

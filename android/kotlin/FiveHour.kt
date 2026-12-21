@@ -37,6 +37,10 @@ object FiveHour {
     ) {
         // Body property: the original Java constructor overloads stay unchanged.
         @JvmField var cycleStart: Long = reset - 18_000L
+        // Eligibility only: never use the number of prior cycles as a personal prediction.
+        internal var contexts = BooleanArray(0)
+        internal var continuousSteps = 0
+        internal var priorCount = 0
         @JvmField var scores: List<ShortAccuracy.Score> = emptyList()
     }
 
@@ -144,7 +148,18 @@ object FiveHour {
             else -> "$MINI + histórico pessoal"
         }
         return Result(last.at, last.reset, left, stale, source, history, future, gaps,
-            usual, support, sources, linear).also { it.cycleStart = last.cycleStart }
+            usual, support, sources, linear).also { result ->
+            result.cycleStart = last.cycleStart
+            result.continuousSteps = last.run
+            result.priorCount = cycles.size
+            val slots = BooleanArray(336)
+            for (i in rows.lastIndex downTo 1) {
+                val lag = last.bucket - rows[i].bucket
+                if (lag >= slots.size) break
+                slots[lag.toInt()] = rows[i].run > 0
+            }
+            result.contexts = slots
+        }
     }
 
     private fun chronos(rows: List<Reading>, infer: (FloatArray) -> Array<FloatArray>): List<DoubleArray>? {

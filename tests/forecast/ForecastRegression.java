@@ -15,6 +15,7 @@ public final class ForecastRegression {
     @Test public void coldStart() { ColdStartV2.main(ARGS); }
     @Test public void early() { EarlyTest.main(ARGS); }
     @Test public void projection() { ProjectionTest.main(ARGS); }
+    @Test public void hybrid() { HybridTest.main(ARGS); }
     @Test public void scale() { ScaleTest.main(ARGS); }
     @Test public void fiveHours() { FiveHourTest.main(ARGS); }
     @Test public void exportActivityQueries() throws Exception {

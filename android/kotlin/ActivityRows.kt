@@ -357,28 +357,6 @@ object ActivityRows {
         }
     }
 
-    @JvmStatic fun reconcile(a: Main, list: LinearLayout) {
-        val n = delta(a)
-        var text = deltaLabel(a)
-        var detail = "O saldo inclui o uso anterior à primeira leitura."
-        if (n.isFinite()) {
-            val start = Screen.cycle(a.p)
-            detail += "\n\n$text · ${Screen.instant(a, start)}"
-            val sql = "SELECT sum(pp),min(pp) FROM ledger WHERE first_at>? AND last_at<=? AND last_at>=first_at AND origin='assinatura'"
-            a.s.db.rawQuery(sql, arrayOf(start.toString(), a.p.t.toString())).use { c ->
-                if (c.moveToFirst() && !c.isNull(0) && c.getDouble(1) >= 0 && c.getDouble(0) <= n) {
-                    val assigned = c.getDouble(0)
-                    val rest = weekly(a, n - assigned)
-                    text = "${weekly(a, n)} observados · $rest sem atribuição"
-                    detail += "\n\nUso atribuído estimado: ${weekly(a, assigned)}\nSem atribuição: $rest"
-                }
-            }
-        } else detail += "\n\nSem leituras contínuas para calcular o consumo total."
-        val item = link(a, "$text   ›") { a.explain("Uso no ciclo", detail) }
-        item.setTextColor(a.muted)
-        list.addView(item, -1, -2)
-    }
-
     private fun unitName(metric: Int): String = when (metric) {
         -1 -> "Métrica automática"
         WEEKLY -> "Uso semanal estimado"
@@ -545,7 +523,6 @@ object ActivityRows {
                 }, -1, -2)
             }
         }
-        if (set.preview && a.p.t > Screen.cycle(a.p)) reconcile(a, list)
         return all != null && available
     }
 

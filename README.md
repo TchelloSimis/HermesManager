@@ -8,7 +8,7 @@ Acompanhe no Android quanto resta do seu plano e quais conversas e rotinas do [H
 
 *Dados simulados. Dos US$ 0,21 da análise de laboratório, US$ 0,20 correspondem ao agente principal e US$ 0,01 ao subagente.*
 
-Em **Plano**, acompanhe os saldos de 5 horas e da semana. Amplie a curva com dois dedos e toque em um ponto para comparar a previsão com o seu ritmo habitual.
+Em **Plano**, acompanhe o saldo semanal. A janela de 5 horas aparece quando o provedor informa um limite válido para ela. Amplie a curva com dois dedos e toque em um ponto para comparar a previsão com o seu ritmo habitual.
 
 Toque na previsão semanal para ver quanto deve restar no horário indicado. A barra mostra o saldo da última leitura e marca o ideal para aquela hora. Em **Detalhes**, consulte a amostra, o erro médio por prazo e a última comparação entre previsão e leitura, quando disponíveis.
 
@@ -23,6 +23,13 @@ A entrada total soma os tokens sem cache, os lidos e os gravados em cache. A pri
 No modo **Automático**, o app usa o [percentual estimado do plano](docs/ATTRIBUTION.md) quando há estimativas para toda a lista. Caso contrário, compara [quanto os mesmos tokens custariam via API](docs/API_COST.md). Se faltar preço ou algum contador necessário, a prioridade passa para os tokens de saída.
 
 Toque no nome da métrica para mudar a ordem. A lista de 5 horas e a aba Atividade guardam escolhas separadas.
+
+### Ajustes
+
+- **Previsões** mostra os prazos já calculados e quando os demais podem começar, se a coleta continuar sem interrupções. No plano semanal, o Chronos-3 Mini fornece estimativas de 6, 24 e 48 horas. Com dias comparáveis, a [projeção](docs/FORECASTS.md) pode alcançar 72 e 96 horas e a renovação. Os prazos que não cabem no ciclo não atravessam a renovação.
+- **Uso do plano** separa consumo observado e [atribuição estimada](docs/ATTRIBUTION.md). A aba **Calibração** acompanha as amostras e as verificações por modelo e operação. A atividade sem estimativa permanece na lista completa de conversas.
+- **Chronos-3 Mini** executa um teste local do modelo e mostra o tempo de processamento.
+- Escolha **Sistema**, **Claro** ou **Escuro** e uma das oito opções de cor. A engrenagem sinaliza novas [versões do aplicativo](docs/UPDATES.md). Você pode desligar a busca automática em **Atualizações**.
 
 ## Primeira instalação
 

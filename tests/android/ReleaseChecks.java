@@ -41,14 +41,24 @@ final class ReleaseChecks {
         assertEquals(Releases.Error.MISSING,Releases.response(404,null,null,null,0).error);
         for(int code:new int[]{301,302,307,308,401,500})assertEquals(Releases.Error.HTTP,Releases.response(code,null,null,null,0).error);
         assertEquals(360,Releases.response(429,null,"360",null,0).waitSeconds);
+        Releases.Result last=Releases.response(200,new ByteArrayInputStream(GOOD.getBytes(StandardCharsets.UTF_8)),null,"1000",100);
+        assertEquals("v1.0.0",last.tag);assertEquals(900,last.waitSeconds);
         assertEquals(900,Releases.response(403,null,null,"1000",100).waitSeconds);
         assertTrue(Releases.fresh(10,10+Releases.DAY-1));assertFalse(Releases.fresh(10,10+Releases.DAY));assertFalse(Releases.fresh(10,9));
     }
     static void await(SharedPreferences p) throws Exception {
-        for(int i=0;i<500 && !p.contains("at");i++){
+        for(int i=0;i<500 && !p.contains("error");i++){
             Thread.sleep(5);ShadowLooper.idleMainLooper();
         }
-        assertTrue("worker did not complete",p.contains("at"));NativeRender.settle();
+        assertTrue("worker did not complete",p.contains("error"));NativeRender.settle();
+    }
+    static void toggle(Releases.Panel panel) {
+        // CompoundButton toggles before forwarding to View.performClick(). The
+        // latter may return false with an OnCheckedChangeListener alone.
+        assertTrue(panel.automatic.isShown() && panel.automatic.isEnabled());
+        boolean before=panel.automatic.isChecked();
+        panel.automatic.performClick();NativeRender.settle();
+        assertNotEquals(before,panel.automatic.isChecked());
     }
     static void run(NativeRender n) throws Exception {
         rules();Main a=n.a;assertTrue(Releases.bench(a));assertEquals(3,a.page);
@@ -67,40 +77,55 @@ final class ReleaseChecks {
                 case 2:return Releases.response(404,null,null,null,0);
                 case 3:throw new java.net.UnknownHostException("private-canary");
                 case 4:return Releases.response(429,null,"120",null,0);
+                case 5:return parse(GOOD.replace("v1.0.0","v0.9.0"));
                 default:throw new AssertionError("unexpected request");
             }
         };
         try{
-            a.show();NativeRender.settle();Releases.Panel panel=a.body.findViewWithTag(Releases.PANEL);
-            assertNotNull(panel);assertTrue(panel.automatic.isChecked());assertTrue(entered.await(3,TimeUnit.SECONDS));
-            assertTrue(panel.automatic.isEnabled()&&panel.automatic.isShown());
-            assertTrue(p.getBoolean(Releases.AUTO,true));assertFalse(panel.check.isEnabled());
-            Releases.visible(a);a.show();NativeRender.settle();assertEquals(1,calls.get());
-            panel=a.body.findViewWithTag(Releases.PANEL);assertTrue(panel.automatic.isChecked());
+            a.go(0);NativeRender.settle();a.dock.ensure(3);
+            assertFalse(p.contains("attempt"));
+            Releases.startup(a);assertTrue(entered.await(3,TimeUnit.SECONDS));
+            NativeRender.press(a.dock.tab(3));assertEquals(3,a.page);
+            Releases.start(a,true);Releases.visible(a);a.show();NativeRender.settle();assertEquals(1,calls.get());
+            assertTrue(p.getBoolean(Releases.AUTO,true));
             a.explain("Privacidade","Teste local");NativeRender.settle();android.app.Dialog held=a.dialog;
             release.countDown();await(p);assertSame(held,a.dialog);assertTrue(held.isShowing());assertEquals(3,a.page);
             held.dismiss();NativeRender.settle();assertNull(a.dialog);
+            assertTrue(a.dock.tab(3).getContentDescription().toString().contains("atualização disponível"));
+            a.show();NativeRender.settle();Releases.visible(a);a.dock.finish(3);
+            assertTrue(p.contains("error"));assertEquals(1,calls.get());
+            View row=a.body.findViewWithTag(Releases.ROW);assertNotNull(row);
+            assertTrue(row.getStateDescription().toString().contains("1.0.0 disponível"));
+            n.reveal(row);n.exposed(row);n.frame("update");
+            NativeRender.press(a.dock.tab(0));assertEquals(0,a.page);
+            assertTrue(a.dock.tab(3).getContentDescription().toString().contains("atualização disponível"));
+            NativeRender.press(a.dock.tab(3));await(p);assertEquals(2,calls.get());
+            NativeRender.press(row);Releases.Panel panel=a.dialog.getWindow().getDecorView().findViewWithTag(Releases.PANEL);
+            assertTrue(panel.automatic.isChecked());assertTrue(panel.open.isShown());
             assertEquals("https://github.com/sample/app/releases/tag/v1.0.0",panel.target);
-            assertTrue(panel.status.getText().toString().contains("1.0.0 disponível"));
-            View banner=a.body.findViewWithTag("release-notice");assertTrue(banner.isShown());
-            a.scroll.scrollTo(0,0);NativeRender.settle();n.exposed(banner);n.frame("update");
-            n.reveal(panel);n.exposed(panel.open);n.exposed(panel.status);
-            Releases.visible(a);assertEquals(1,calls.get());assertTrue(p.contains("at"));
-            Releases.fixtureVersion="1.0.0";Releases.visible(a);assertEquals(View.GONE,panel.open.getVisibility());
-            assertEquals(View.GONE,banner.getVisibility());
-            assertTrue(panel.status.getText().toString().contains("Nenhuma versão"));
-            Releases.fixtureVersion="1.0.0-rc2";
-            NativeRender.press(panel.check);await(p);assertEquals(2,calls.get());assertNull(panel.target);
             assertTrue(panel.status.getText().toString().contains("indisponível"));
-            assertFalse(panel.status.getText().toString().contains("Nenhuma versão"));
-            Releases.visible(a);assertEquals(2,calls.get());assertTrue(p.contains("at"));
-            assertTrue(panel.automatic.isEnabled()&&panel.automatic.isShown());panel.automatic.performClick();assertFalse(p.getBoolean(Releases.AUTO,true));
-            p.edit().putLong("at",a.now()-Releases.DAY).putLong("attempt",a.now()-Releases.DAY).apply();
-            Releases.visible(a);assertEquals(2,calls.get());assertFalse(panel.status.getText().toString().contains("Tentativa"));
-            NativeRender.press(panel.check);await(p);assertEquals(3,calls.get());assertNull(panel.target);
+            n.write(a.dialog.findViewById(android.R.id.content),"update-panel");
+            toggle(panel);assertFalse(p.getBoolean(Releases.AUTO,true));
+            a.dialog.dismiss();NativeRender.settle();
+            NativeRender.press(a.dock.tab(0));Releases.startup(a);NativeRender.press(a.dock.tab(3));
+            assertEquals(2,calls.get());assertTrue(p.contains("error"));
+            NativeRender.press(row);panel=a.dialog.getWindow().getDecorView().findViewWithTag(Releases.PANEL);
+            assertFalse(panel.automatic.isChecked());
+            NativeRender.press(panel.check);await(p);assertEquals(3,calls.get());assertNotNull(panel.target);
             assertTrue(panel.status.getText().toString().contains("conexão"));assertFalse(p.getAll().toString().contains("private-canary"));
             NativeRender.press(panel.check);await(p);assertEquals(4,calls.get());assertFalse(panel.check.isEnabled());
             assertTrue(panel.status.getText().toString().contains("limitada"));assertEquals(refreshes,n.a.refreshes);
+            toggle(panel);Releases.start(a,true);Releases.startup(a);
+            assertEquals(4,calls.get());assertTrue(p.contains("error"));assertNotNull(panel.target);
+            Releases.fixtureVersion="1.0.0";Releases.visible(a);assertEquals(View.GONE,panel.open.getVisibility());
+            assertEquals(a.heading(3),a.dock.tab(3).getContentDescription());
+            Releases.fixtureVersion="1.0.0-rc2";
+            p.edit().putLong("until",a.now()).putLong("at",a.now()-Releases.DAY).apply();
+            Releases.visible(a);assertTrue(panel.check.isEnabled());assertNotNull(panel.target);
+            NativeRender.press(panel.check);await(p);assertEquals(5,calls.get());
+            assertNull(panel.target);assertTrue(panel.status.getText().toString().contains("Em dia"));
+            assertEquals(a.heading(3),a.dock.tab(3).getContentDescription());
+            a.dialog.dismiss();NativeRender.settle();
         }finally{
             release.countDown();Releases.fixture=null;Releases.fixtureRepo=null;Releases.fixtureVersion=null;
             p.edit().clear().apply();a.show();NativeRender.settle();a.scroll.scrollTo(0,scroll);a.remember();

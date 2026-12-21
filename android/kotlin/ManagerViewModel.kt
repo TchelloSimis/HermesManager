@@ -224,41 +224,43 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun analyzeWeek(s: Store, data: Pace, horizons: IntArray, success: Boolean): Analysis {
         val pred = arrayOfNulls<DoubleArray>(3)
-        val sources = Array(3) { Main.PERSONAL }
-        var model = "Aguardando histórico"
-        if (data.t > 0) {
-            for (j in pred.indices) pred[j] = data.forecast(horizons[j])
-            if (pred.any { it != null }) model = "Histórico pessoal"
-            val x = data.context()
-            coroutineContext.ensureActive()
-            if (x != null && s.hasMini()) {
-                model = try {
-                    val outputs = memoMini(s, x)
-                    for (j in pred.indices) sources[j] = Main.combine(horizons[j], pred[j], outputs[j], pred, j)
-                    "Histórico + Chronos-3 Mini"
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    "Histórico · Mini indisponível"
-                } catch (_: LinkageError) {
-                    "Histórico · Mini indisponível"
-                }
-            }
-        }
+        var unavailable = false
+        val x = if (data.reset - data.t in 6 * Pace.HOUR..Pace.WEEK) data.context() else null
         coroutineContext.ensureActive()
-        val estimate = Projection.make(data, pred)
-        if (estimate.provisional) model = "Previsão inicial"
+        val outputs = if (x != null && s.hasMini()) {
+            try {
+                memoMini(s, x)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                unavailable = true
+                null
+            } catch (_: LinkageError) {
+                unavailable = true
+                null
+            }
+        } else null
+        coroutineContext.ensureActive()
+        val estimate = Projection.weekly(data, outputs, pred)
+        val routes = estimate.sources.values
+        val model = when {
+            estimate.provisional -> "Previsão inicial"
+            unavailable -> "Histórico · Mini indisponível"
+            estimate.future.isEmpty() -> "Aguardando histórico"
+            routes.none { Main.MINI in it } -> "Histórico pessoal"
+            routes.none { Main.PERSONAL in it || "dias-semelhantes" in it } -> "Chronos-3 Mini"
+            else -> "Histórico + Chronos-3 Mini"
+        }
         if (success && data.t > 0) {
             val issued = if (estimate.provisional) intArrayOf(1, 3, 6) else horizons
-            for ((j, h) in issued.withIndex()) {
+            for (h in issued) {
                 coroutineContext.ensureActive()
-                val point = estimate.future[data.t + h * Pace.HOUR] ?: continue
-                val source = if (estimate.provisional) requireNotNull(estimate.provisionalSource)
-                    else Main.issuedSource(sources[j], pred[j], point)
-                Journal.issue(s.db, data, h, point, source)
+                val at = data.t + h * Pace.HOUR
+                val source = estimate.sources[at] ?: continue
+                Journal.issue(s.db, data, h, estimate.future.getValue(at), source)
             }
         }
-        return Analysis(data, pred, estimate, model, success && !model.contains("indisponível"))
+        return Analysis(data, pred, estimate, model, success && !unavailable)
     }
 
     // One serial worker, two contexts: alternating weekly and 5 h must not evict each other.

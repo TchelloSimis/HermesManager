@@ -62,6 +62,7 @@ public class NativeRender {
             ProviderChecks.run(this);
             ShortSyncChecks.run(this);
             WindowShareChecks.run(this);
+            CalibrationChecks.check(a);
             AccuracyChecks.run(this);
             a.show();settle();write(a.dock,"empty");
             a.s.merge(PaceFixture.first(BEGIN-11*604800L-1,false));assertEquals(0,a.count("usage"));
@@ -210,26 +211,26 @@ public class NativeRender {
             .put("work_count",2).put("uptime",97800);
         a.gatewayResult(true,reply,"",a.epoch);settle();
         TextView note=a.body.findViewWithTag("bridge-update");assertNotNull(note);exposed(note);
-        assertEquals("Sua ponte não informa a versão. A mais atual é 1.2.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
+        assertEquals("Sua ponte não informa a versão. A mais atual é 1.3.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
         assertFalse(note.isClickable());
-        for(Object version:new Object[]{JSONObject.NULL,"nightly","1.2.0","1.3.0",5}) {
+        for(Object version:new Object[]{JSONObject.NULL,"nightly","1.3.0","1.4.0",5}) {
             a.gatewayResult(true,reply.put("bridge_version",version),"",a.epoch);settle();
             assertNull(a.body.findViewWithTag("bridge-update"));
         }
         a.gatewayResult(true,reply.put("bridge_version","1.1.0"),"",a.epoch);settle();
         note=a.body.findViewWithTag("bridge-update");assertNotNull(note);exposed(note);
-        assertEquals("Sua versão da ponte é 1.1.0 e a mais atual é 1.2.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
+        assertEquals("Sua versão da ponte é 1.1.0 e a mais atual é 1.3.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
         frame("bridge-update");
         a.gatewayResult(false,null,"",a.epoch);settle();assertNull(a.body.findViewWithTag("bridge-update"));
         android.content.SharedPreferences p=Releases.prefs(a);
         try {
-            p.edit().putString("source",Releases.slug(a)).putLong("at",NOW).putString("bridge","1.3.0").commit();
-            a.gatewayResult(true,reply.put("bridge_version","1.2.0"),"",a.epoch);settle();
+            p.edit().putString("source",Releases.slug(a)).putLong("at",NOW).putString("bridge","1.4.0").commit();
+            a.gatewayResult(true,reply.put("bridge_version","1.3.0"),"",a.epoch);settle();
             note=a.body.findViewWithTag("bridge-update");assertNotNull(note);
-            assertEquals("Sua versão da ponte é 1.2.0 e a mais atual é 1.3.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
+            assertEquals("Sua versão da ponte é 1.3.0 e a mais atual é 1.4.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
             a.gatewayResult(true,reply.put("bridge_version","v1.1.0"),"",a.epoch);settle();
-            assertEquals("Sua versão da ponte é 1.1.0 e a mais atual é 1.3.0. Peça ao Hermes para atualizá-la.",Releases.bridgeNotice(a));
-            a.gatewayResult(true,reply.put("bridge_version","1.2.0"),"",a.epoch);settle();
+            assertEquals("Sua versão da ponte é 1.1.0 e a mais atual é 1.4.0. Peça ao Hermes para atualizá-la.",Releases.bridgeNotice(a));
+            a.gatewayResult(true,reply.put("bridge_version","1.3.0"),"",a.epoch);settle();
             p.edit().putLong("at",NOW-86400).commit();assertFalse(Releases.bridgeOutdated(a));
         } finally {p.edit().clear().commit();}
         a.show();settle();assertTrue(a.canRestart());assertEquals(reads,a.refreshes);assertEquals(0,a.authAttempts);
@@ -327,6 +328,23 @@ public class NativeRender {
         assertTrue(a.job().isEmpty());assertEquals(0,a.authAttempts);assertEquals(before,a.refreshes);assertTrue(a.canRestart());
         a.disconnected=true;click("Atualizar estado");assertFalse(a.canRestart());assertNull(find(a.body,"Reiniciar Gateway"));frame("offline");
         click("Ajustes");assertEquals(3,a.page);frame("settings");assertNull(find(a.body,"Bloquear agora"));
+        assertNull(find(a.body,"Saldo estimado"));
+        assertNotNull(find(a.body,"Uso do plano"));
+        for(String label:new String[]{"Computador","Privacidade","Previsões","Paleta"}) {
+            click(label);View sheet=a.dialog.findViewById(android.R.id.content);
+            assertNotNull(find(sheet,"Fechar"));String text=sheetText(sheet);
+            assertFalse(text,text.contains("Janela de 5 h"));
+            if(label.equals("Previsões")) {
+                long end=System.nanoTime()+5_000_000_000L;
+                while(sheet.findViewWithTag("prediction-ready")==null && System.nanoTime()<end){Thread.sleep(10);settle();}
+                text=sheetText(sheet);assertTrue(text,text.contains("48 h"));assertFalse(text,text.contains("Janela de 5 h"));
+                press(find(sheet,"Histórico semanal"));write(sheet,"prediction-history");press(find(sheet,"Histórico semanal"));
+            }
+            write(sheet,"settings-"+label.substring(0,4));
+            a.dialog.dismiss();settle();
+        }
+        PlanUseChecks.check(a, (v, name) -> { settle(); write(v, name); });
+        settle();
         ReleaseChecks.run(this);
         int beforeManual=a.refreshes;click("Sincronizar agora");assertEquals(beforeManual+1,a.refreshes);
         click("Atividade");assertEquals(DAY,a.day);assertEquals(2,a.group);click("Plano semanal");assertEquals(0,a.page);
@@ -428,6 +446,34 @@ public class NativeRender {
     }
     private View forecastDialog() {
         Screen.forecast(a);settle();return a.dialog.findViewById(android.R.id.content);
+    }
+    @Test public void preferences() throws Exception {
+        start("390prefs",true,false);
+        assertFalse(sheetText(a.body).contains("desde a primeira leitura"));
+        click("Ajustes");
+        a.displayTime=NOW+900;click("Previsões");
+        View status=a.dialog.findViewById(android.R.id.content);
+        long deadline=System.nanoTime()+5_000_000_000L;
+        while(status.findViewWithTag("prediction-ready")==null && System.nanoTime()<deadline){Thread.sleep(10);settle();}
+        assertTrue(sheetText(status),sheetText(status).contains("Ativas"));
+        a.displayTime=NOW+901;
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(1,java.util.concurrent.TimeUnit.SECONDS);
+        deadline=System.nanoTime()+5_000_000_000L;
+        while(!sheetText(status).contains("Leitura desatualizada") && System.nanoTime()<deadline){Thread.sleep(10);settle();}
+        assertTrue(sheetText(status),sheetText(status).contains("Leitura desatualizada"));
+        assertFalse(sheetText(status).contains("Ativas"));
+        a.dialog.dismiss();settle();a.displayTime=NOW;
+        for(String theme:new String[]{"Escuro","Claro"}) {
+            click(theme);assertEquals(theme.equals("Escuro"),a.dark);
+            java.util.Set<Integer> accents=new java.util.HashSet<>();
+            for(int i=0;i<8;i++) {
+                click("Paleta");View select=a.dialog.getWindow().getDecorView().findViewWithTag("color-"+i);press(select);
+                assertNull(a.dialog);assertEquals(i,a.s.pref.getInt("pace_palette",-1));
+                int color=a.accent;a.palette();assertEquals(color,a.accent);
+                if(i>0)assertTrue(accents.add(color));
+                frame("theme-"+theme+"-"+i);
+            }
+        }
     }
     @Test public void weeklySheet() throws Exception {
         start("390weekly",false,true);

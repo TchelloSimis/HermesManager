@@ -372,7 +372,7 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
             pendingStatus = n == 2 && a.linked()
         }
         if (pendingStatus) postOnAnimation(status)
-        if (n == 3) Releases.visible(a)
+        if (n == 3 && old != n) Releases.entered(a)
     }
 
     // Coordenadas locais, descontando a translação e incluindo a rolagem de
@@ -571,6 +571,8 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
 
     inner class Tab(@JvmField val index: Int) : View(a) {
         @JvmField val glyph: Drawable
+        private var badge = false
+        private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
         @JvmField val parts = DockGlyph(index)
         @JvmField val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         @JvmField var phase = 0f
@@ -586,7 +588,8 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
                 else -> R.drawable.ic_settings
             }
             glyph = checkNotNull(androidx.appcompat.content.res.AppCompatResources.getDrawable(a, icon)).mutate()
-            contentDescription = a.heading(index)
+            if (index == 3) updateBadge(Releases.available(a) != null)
+            else contentDescription = a.heading(index)
             isFocusable = true
             setDefaultFocusHighlightEnabled(false)
             setOnClickListener { choose(index, true) }
@@ -596,6 +599,12 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
             super.onInitializeAccessibilityNodeInfo(info)
             info.extras.putCharSequence("AccessibilityNodeInfo.roleDescription", "Aba")
             info.collectionItemInfo = AccessibilityNodeInfo.CollectionItemInfo.obtain(0, 1, index, 1, false, isSelected)
+        }
+
+        fun updateBadge(available: Boolean) {
+            badge = available
+            contentDescription = if (badge) "${a.heading(index)}, atualização disponível" else a.heading(index)
+            invalidate()
         }
 
         fun playing(): Boolean = motion?.isStarted == true
@@ -676,6 +685,14 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
             }
             parts.draw(c, index, glyph, paint, side, if (reduced) 0f else phase)
             c.restore()
+            if (badge) {
+                val x = width / 2f + a.dp(12)
+                val y = height / 2f - a.dp(12)
+                dot.color = a.bg
+                c.drawCircle(x, y, a.dp(5).toFloat(), dot)
+                dot.color = a.accent
+                c.drawCircle(x, y, a.dp(3.5f).toFloat(), dot)
+            }
         }
     }
 }

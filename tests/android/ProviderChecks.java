@@ -133,7 +133,7 @@ final class ProviderChecks {
         Explore plot=a.body.findViewWithTag("activity-hours");assertNotNull(plot);
         assertEquals(.75,plot.amount(NOW-3600),.000001);n.frame("claude-cost");
         a.go(3);NativeRender.settle();StringBuilder details=new StringBuilder();NativeRender.collect(a.body,new ArrayList<>(),details);
-        assertTrue(details.toString(),details.toString().contains("Consumo por sessão") && details.toString().contains("calibrado"));
+        assertTrue(details.toString(),details.toString().contains("Uso do plano") && details.toString().contains("calibrado"));
         a.metric=-1;a.go(0);NativeRender.settle();
         System.out.println("Claude costs + request clipboard PASS "+n.profile);
         // Separate installations: retire only this temporary fixture's database.

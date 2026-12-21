@@ -3,7 +3,7 @@ package br.com.tchello.pace
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.RippleDrawable
-import android.os.Build
+import android.widget.LinearLayout
 import android.view.View
 import android.widget.ImageView
 import android.widget.TextView
@@ -12,46 +12,8 @@ import com.google.android.material.button.MaterialButton
 object Controls {
     @JvmStatic fun section(a: Main, title: String) {
         a.space(18)
-        a.line(title, 20).isAccessibilityHeading = true
+        PaceUI.weight(a.line(title, 18), 640).isAccessibilityHeading = true
         a.space(6)
-    }
-
-    @JvmStatic fun tile(a: Main, title: String, note: String, first: Boolean, last: Boolean, fn: Runnable?) {
-        val row = a.box(true)
-        val text = a.box(false)
-        if (!a.large()) {
-            val art = when {
-                title.startsWith("Sincronizar") -> "sync"
-                title.startsWith("Paleta") -> "palette"
-                title.startsWith("Computador") -> "pc"
-                title.startsWith("Testar") -> "model"
-                title.startsWith("Dados") -> "mobile"
-                else -> "chart"
-            }
-            row.addView(PaceUI.symbol(a, art, 32), a.dp(32), a.dp(32))
-            PaceUI.gap(a, row, 10)
-        }
-        a.flex(row, text)
-        val top = a.dp(if (first) 20 else 4).toFloat()
-        val bottom = a.dp(if (last) 20 else 4).toFloat()
-        val shape = a.shape(a.panel, 20)
-        shape.cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
-        if (fn == null) {
-            row.background = shape
-        } else {
-            val arrow = a.label("  ›", 22, a.accent)
-            arrow.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            row.addView(arrow)
-            row.contentDescription = title
-            if (note.isNotEmpty()) row.stateDescription = note
-            a.touch(row, a.panel, 20, fn)
-            row.background = RippleDrawable(ripple(a), shape, null)
-        }
-        row.setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10))
-        text.addView(PaceUI.weight(a.label(title, 16, a.fg), 550), -1, -2)
-        if (note.isNotEmpty()) text.addView(a.label(note, 14, a.muted), -1, -2)
-        a.body.addView(row, -1, -2)
-        if (!last) a.space(3)
     }
 
     private fun ripple(a: Main) = ColorStateList.valueOf((a.fg and 0xffffff) or 0x20000000)
@@ -163,75 +125,157 @@ object Controls {
         }
     }
 
+    private fun entry(a: Main, title: String, note: String = "", first: Boolean = true,
+                      last: Boolean = true, sample: View? = null, test: Boolean = false,
+                      onClick: () -> Unit): View {
+        val row = a.box(true)
+        val key = PaceUI.weight(a.label(title, 16, a.fg), 550)
+        val end = a.label(note, 15, if (test) a.accent else a.muted)
+        if (sample != null) {
+            val dot = a.dp(17)
+            sample.layoutParams = LinearLayout.LayoutParams(dot, dot)
+            row.addView(sample)
+            PaceUI.gap(a, row, 9)
+        }
+        a.flex(row, if (note.isEmpty()) key else SessionViews.pair(a, key, end))
+        if (!test) {
+            PaceUI.gap(a, row, 6)
+            row.addView(a.label("›", 21, a.accent))
+        }
+        row.setPadding(a.dp(14), a.dp(7), a.dp(14), a.dp(7))
+        row.contentDescription = if (test) "Testar Chronos-3 Mini" else title
+        if (note.isNotEmpty()) row.stateDescription = note
+        row.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        SessionViews.action(row)
+        a.touch(row, a.panel, 20) { onClick() }
+        row.minimumHeight = a.dp(52)
+        row.background = RippleDrawable(ripple(a), SessionViews.surface(a, a.panel, first, last), null)
+        a.body.addView(row, -1, -2)
+        if (!last) a.space(3)
+        return row
+    }
+
+    private fun syncRow(a: Main) {
+        val last = a.s.pref.getLong("last_sync", 0)
+        val partial = a.s.pref.getBoolean("partial", false)
+        val time = when {
+            partial -> "Sincronização parcial"
+            last <= 0 -> "Sem sincronização"
+            Screen.day(last) == Screen.day(a.now()) -> "Sincronizado às ${a.date(last, "HH:mm")}"
+            else -> "Sincronizado em ${a.date(last, "dd/MM HH:mm")}"
+        }
+        val row = a.box(true)
+        val computer = a.box(true)
+        val labels = a.box(false)
+        labels.addView(PaceUI.weight(a.label("Computador", 16, a.fg), 570), -1, -2)
+        labels.addView(a.label(time, 14, if (partial) a.error else a.muted), -1, -2)
+        a.flex(computer, labels)
+        computer.addView(a.label("›", 21, a.accent))
+        computer.setPadding(a.dp(14), a.dp(8), a.dp(12), a.dp(8))
+        computer.contentDescription = "Computador"
+        computer.stateDescription = time
+        SessionViews.action(computer)
+        a.touch(computer, a.panel, 20) { computerSheet(a) }
+        a.flex(row, computer)
+        PaceUI.gap(a, row, 7)
+        val sync = PaceUI.symbol(a, "sync", 48)
+        sync.contentDescription = "Sincronizar agora"
+        SessionViews.action(sync)
+        a.touch(sync, a.soft, 22) { a.request("sync") }
+        sync.isEnabled = !a.busy && !a.testing
+        if (!sync.isEnabled) sync.alpha = .55f
+        row.addView(sync, a.dp(58), -1)
+        a.body.addView(row, -1, -2)
+    }
+
+    private fun fact(a: Main, box: LinearLayout, label: String, value: String) {
+        val line = SessionViews.pair(a, a.label(label, 15, a.muted), PaceUI.weight(a.label(value, 15, a.fg), 570))
+        line.minimumHeight = a.dp(42)
+        box.addView(line, -1, -2)
+    }
+
+    private fun computerSheet(a: Main) {
+        val box = a.box(false)
+        PaceUI.gap(a, box, 10)
+        val zone = Pace.REPORT_OFFSET
+        if (a.s.epoch > 0) fact(a, box, "Início da coleta", Screen.instant(a, a.s.epoch))
+        fact(a, box, "Fuso horário", if (zone.totalSeconds == 0) "UTC" else "UTC${zone.id}")
+        val coverage = a.s.pref.getString("coverage_summary", "").orEmpty()
+        if (coverage.isNotBlank()) box.addView(a.label(coverage, 15, a.fg), -1, -2)
+        if (a.s.pref.getBoolean("partial", false)) box.addView(a.label("Perfis incompletos", 15, a.error), -1, -2)
+        PaceUI.sheet(a, "Computador", box)
+    }
+
+    private fun privacy(a: Main) {
+        val box = a.box(false)
+        PaceUI.gap(a, box, 12)
+        box.addView(PaceUI.weight(a.label("Histórico no celular", 17, a.fg), 620), -1, -2)
+        val short = FivePanel.present(a) || a.s.db.rawQuery("SELECT 1 FROM five_hour LIMIT 1", null).use { it.moveToFirst() }
+        if (short) fact(a, box, "Janela de 5 h", "Até 70 dias")
+        fact(a, box, if (short) "Demais leituras" else "Leituras do plano", "Até 90 dias")
+        fun group(name: String, content: LinearLayout.() -> Unit) {
+            PaceUI.gap(a, box, 7)
+            box.addView(View(a).also { it.setBackgroundColor(a.track) }, -1, a.dp(1))
+            val head = a.box(true)
+            a.flex(head, PaceUI.weight(a.label(name, 16, a.accent), 570))
+            val fold = SessionViews.Fold(a)
+            head.addView(fold, a.dp(24), a.dp(24))
+            val details = a.box(false).apply(content)
+            details.visibility = View.GONE
+            head.contentDescription = name
+            SessionViews.action(head)
+            fold.expanded(head, false)
+            a.touch(head, Color.TRANSPARENT, 10) {
+                val open = details.visibility == View.GONE
+                details.visibility = if (open) View.VISIBLE else View.GONE
+                fold.expanded(head, open)
+            }
+            box.addView(head, -1, -2)
+            box.addView(details, -1, -2)
+        }
+        group("Conversas") {
+            fact(a, this, "Mensagens", "Só no computador")
+            fact(a, this, "Apelidos", "Só no celular")
+            fact(a, this, "Títulos", "Com permissão")
+            addView(a.label("Títulos podem aparecer nas capturas de tela e nos Recentes.", 15, a.muted), -1, -2)
+        }
+        group("GitHub") {
+            addView(a.label("Ao buscar atualizações, o GitHub recebe seu endereço IP.", 15, a.muted), -1, -2)
+        }
+        PaceUI.sheet(a, "Privacidade", box)
+    }
+
     @JvmStatic fun settings(a: Main) {
-        val notice = a.button("", false) {}
-        notice.tag = "release-notice"
-        notice.visibility = View.GONE
-        notice.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        notice.setTextColor(a.accent)
-        notice.background = RippleDrawable(ripple(a), a.shape(a.tint, 20), null)
-        a.body.addView(notice, -1, -2)
-        section(a, "Aparência")
         val pref = a.s.pref
+        a.space(9)
+        PaceUI.weight(a.line("Aparência", 18), 640).isAccessibilityHeading = true
+        a.space(6)
         Screen.tabs(a, arrayOf("Sistema", "Claro", "Escuro"), pref.getInt("appearance", 0)) { i ->
             pref.edit().putInt("appearance", i).apply()
             a.palette()
             a.show()
         }
-        a.space(10)
-        val palettes = arrayOf(if (Build.VERSION.SDK_INT >= 31) "Cores do Android" else "Padrão", "Íris", "Eucalipto")
-        val selected = pref.getInt("pace_palette", 0).takeIf { it in palettes.indices } ?: 0
-        tile(a, "Paleta", palettes[selected], true, true) {
-            PaceUI.choice(a, "Paleta", palettes, selected) { i ->
-                pref.edit().putInt("pace_palette", i).apply()
-                a.palette()
-                a.show()
-            }
-        }
-        section(a, "Sincronização")
-        val last = pref.getLong("last_sync", 0)
-        if (a.linked()) {
-            val note = if (last > 0) "Última: ${a.date(last, "dd/MM HH:mm")}" else "Sem sincronização"
-            tile(a, "Sincronizar agora", note, true, false) { a.request("sync") }
-            tile(a, "Computador", if (a.s.epoch == 0L) "Aguardando sincronização" else a.s.planName(), false, true) {
-                val offset = if (Pace.REPORT_OFFSET.totalSeconds == 0) "UTC" else "UTC${Pace.REPORT_OFFSET.id}"
-                val details = buildString {
-                    if (a.s.epoch > 0) append("Coleta desde ${Screen.instant(a, a.s.epoch)}. ")
-                    append("Horários em $offset.\n\n")
-                    append(pref.getString("coverage_summary", "").orEmpty())
-                    if (pref.getBoolean("partial", false)) append(" · perfis incompletos")
-                }
-                a.explain("Computador", details)
-            }
-        } else command(a, "Escolher arquivo de vínculo", true, a::pair)
+        a.space(8)
+        val tone = Palettes.index(a)
+        entry(a, "Paleta", Palettes.name(tone), sample = Palettes.sample(a, tone, true)) { Palettes.choose(a) }
+        a.space(16)
+        if (a.linked()) syncRow(a) else command(a, "Escolher arquivo de vínculo", true, a::pair)
         if (a.linked() && a.s.epoch > 0 && a.s.planProvider != "none") {
             section(a, a.s.planName())
-            val forecast = a.forecast
-            val status = when {
-                forecast == null || forecast.future.isEmpty() -> "Indisponível"
-                a.stale() -> "Leitura desatualizada"
-                forecast.provisional -> "Provisória"
-                else -> a.engine
-            }
-            val claude = a.s.claudeCosts()
-            val codex = a.s.planProvider == "codex" && a.s.attempts > 0
             val mini = a.s.hasMini()
-            tile(a, "Previsão semanal", status, true, !claude && !codex && !mini) { Screen.forecast(a) }
-            if (claude) {
-                tile(a, "Consumo por sessão", a.s.estimateStatus.ifEmpty { "Aguardando leituras" }, false, !mini) { Screen.calibration(a) }
-            } else if (codex) {
-                val estimate = if (Screen.estimated(a)) "${a.percent(a.s.estimatedLeft)} · ${a.date(a.s.estimatedAt, "HH:mm")}" else
-                    a.s.estimateStatus.ifEmpty { "Indisponível" }
-                tile(a, "Saldo estimado", estimate, false, !mini) { Screen.calibration(a) }
+            entry(a, "Previsões", last = false) { PredictionStatus.show(a) }
+            val status = if (a.s.claudeCosts()) a.s.estimateStatus else ""
+            entry(a, "Uso do plano", status, first = false, last = !mini) { PlanUse.show(a) }
+            if (mini) {
+                val result = a.miniResult.removePrefix("Mini verificado · ").ifEmpty { "Testar" }
+                val test = entry(a, "Chronos-3 Mini", if (a.testing) "Testando…" else result,
+                    first = false, test = true) { a.testMini() }
+                test.isEnabled = !a.busy && !a.testing
+                test.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             }
-            if (mini) tile(a, "Testar Chronos-3 Mini", a.miniResult, false, true, a::testMini)
         }
-        a.space(18)
-        tile(a, "Dados no aparelho", "Até 90 dias", true, true) {
-            a.explain("Privacidade", "O texto das mensagens fica no computador. O app recebe contagens e, se você permitir, " +
-                "títulos de conversas e rotinas. Os apelidos ficam no celular. Títulos podem aparecer em capturas e nos Recentes.\n\n" +
-                "Leituras e previsões de 5 horas ficam por até 70 dias. O limite para as demais séries é de 90 dias.")
-        }
+        section(a, "Aplicativo")
+        entry(a, "Privacidade", last = false) { privacy(a) }
         Releases.section(a)
     }
 }

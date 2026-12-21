@@ -49,7 +49,7 @@ Em outro terminal, na mesma pasta:
 .venv/bin/python -IB bridge/manager.py doctor
 ```
 
-Procure `Vínculo: confirmado` e `primeira sincronização: sim`. São duas etapas distintas. Use o Hermes normalmente; depois de uma nova atividade, aguarde a próxima coleta (cerca de cinco minutos) e toque em **Ajustes → Sincronizar agora**. Em **Atividade**, confira o dia e o filtro **Todas**. O saldo exige uma leitura **posterior** ao início: [configurar as leituras de 5 horas e da semana](../bridge/PROVIDERS.md). Sem ela, ainda é possível consultar os registros.
+Procure `Vínculo: confirmado` e `primeira sincronização: sim`. São duas etapas distintas. Use o Hermes normalmente; depois de uma nova atividade, aguarde a próxima coleta (cerca de cinco minutos) e em **Ajustes**, toque no ícone de sincronização ao lado de **Computador**. Em **Atividade**, confira o dia. O saldo exige uma leitura **posterior** ao início: [configurar as leituras de 5 horas e da semana](../bridge/PROVIDERS.md). Sem ela, ainda é possível consultar os registros.
 
 ### Claude Code: configuração assistida opcional
 

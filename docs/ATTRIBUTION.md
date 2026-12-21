@@ -35,9 +35,23 @@ Em 5 h, a soma de `short_pp` não ultrapassa a soma dos avanços medidos em inte
 
 A leitura percorre cursores ordenados de amostras, lançamentos e arquivo, sem consulta por linha. Além do mapa de saída, há no máximo 64 ajustes simultâneos e, por intervalo, até 2.048 lançamentos elegíveis e 2.048 identidades locais. Excesso interrompe a calibração em vez de repartir uma amostra truncada.
 
+## Progresso da calibração
+
+A partir da ponte 1.3.0, a **primeira página** de uma imagem V2 pode trazer `calibration`. Cada linha tem sete campos, por exemplo `["5h", "gpt-5.3-codex", "principal", 6, 12.0, 3, true]`:
+
+- janela (`week` ou `5h`), modelo público e operação (`principal`, `voice_chat`, `approval`, `background_review`, `compression`, `title_generation` ou `vision`);
+- quantidade de exemplos ainda no treino (1–48) e soma em pp dos avanços medidos **nesse treino**;
+- quantidade de verificações mantidas (0–6) e resultado atual de `_Trial.ready()`. Três verificações não garantem aprovação. Estar pronto não significa que já exista uma parcela publicada.
+
+`shares(..., progress=lista)` acrescenta o estado final dos mesmos ajustes que calculam as parcelas. A primeira observação isolada já pode aparecer. Não há segundo treino, histórico paralelo nem contagem inferida das linhas com pontos. Se uma verificação falhar, a rota fica ausente até começar outro treino. Uma renovação encerra o progresso anterior, sem apagar as parcelas históricas válidas. A escala comum de Claude em 5 h e o fluxo semanal `claude-v1` não fornecem ensaios por modelo/operação; continuam sem essa extensão.
+
+São no máximo 64 pares distintos por janela. Não se enviam chaves privadas de rota, autores, títulos, coeficientes ou lançamentos individuais nessa extensão. Ela não muda os seis tamanhos do protocolo nem as linhas do `ledger`. Um app antigo pode ignorá-la; uma ponte antiga ou sem evidência não fornece progresso. Ausência não equivale a uma contagem zero.
+
+No Android, o primeiro bloco validado acompanha o checkpoint local, com soma de verificação. A publicação só ocorre na transação da última página, após conferir os intervalos, os avanços e a quantidade de lançamentos de assinatura do modelo na mesma imagem. A leitura offline usa o último conjunto completo, até a renovação de cada janela. Uma nova imagem completa sem a extensão limpa o progresso; uma resposta `unchanged` não pode substituí-lo. A migração local preserva as páginas em andamento e exige uma imagem completa antes de reutilizar a confirmação de uma versão anterior. Não há migração no banco da ponte.
+
 ## Verificação sintética
 
-Na raiz de `ManagerNext`, com o Python da ponte e `TMPDIR` privado:
+Na raiz do pacote, com o Python da ponte e `TMPDIR` privado:
 
 ```sh
 python -B -m unittest discover -s bridge -p 'test_window_attribution.py'

@@ -74,6 +74,97 @@ class Attribution(unittest.TestCase):
             return estimates.shares(c, kw.get('provider', self.provider), kw.get('epoch', self.epoch),
                                     kw.get('stamp', self.stamp), short)
 
+    def progress(self):
+        with closing(self.snapshot()) as c:
+            _, pages = bridge.freeze(c, dict(epoch=self.epoch, collected=self.stamp), 3)
+            self.assertEqual(c.total_changes, 0)
+        for pos, payload in pages.items():
+            if pos:
+                self.assertNotIn('calibration', json.loads(gzip.decompress(payload)))
+        return json.loads(gzip.decompress(pages[0]))
+
+    def test_progress_before_publication_and_frozen_holdout(self):
+        from unittest.mock import patch
+        self.loads = self.loads[:9]
+        self.stamp = self.start+9*300
+        self.db.execute('update coverage set t=?', (self.stamp,))
+        self.db.execute("update pace_meta set v=? where k='last_good'", (self.stamp,))
+        self.seed()
+        model = 'gpt-5.3-codex'
+        with patch.object(estimates, '_regression', wraps=estimates._regression) as fit:
+            page = self.progress()
+            self.assertEqual(page['calibration'], [
+                ['week', model, 'principal', 6, 6, 3, True],
+                ['5h', model, 'principal', 6, 12, 3, True]])
+            self.assertEqual(fit.call_count, 2)
+            self.assertNotIn('short_pp', page)
+        for table in ('samples','five_hour'):
+            self.db.execute('delete from '+table+' where t>?', (self.start+7*300,))
+        self.assertEqual(self.progress()['calibration'][1][3:], [6, 12, 1, False])
+        for table in ('samples','five_hour'):
+            self.db.execute('delete from '+table+' where t>?', (self.start+4*300,))
+        self.assertEqual(self.progress()['calibration'][0][3:], [4, 3.5, 0, False])
+
+    def test_only_live_progress_survives_byte_bisection(self):
+        from unittest.mock import patch
+        self.seed()
+        with closing(self.snapshot()) as c, patch.object(bridge, 'PAGE_BYTES', 1500):
+            _, pages = bridge.freeze(c, dict(epoch=self.epoch, collected=self.stamp), 500)
+        self.assertGreater(len(pages), 1)
+        for pos, payload in pages.items():
+            raw = gzip.decompress(payload)
+            self.assertLessEqual(len(raw), 1500)
+            page = json.loads(raw)
+            self.assertEqual('calibration' in page, pos == 0)
+            if not pos:
+                self.assertEqual(page['calibration'], [
+                    ['week', 'gpt-5.3-codex', 'principal', 6, 6, 6, True],
+                    ['5h', 'gpt-5.3-codex', 'principal', 6, 12, 6, True]])
+        self.db.execute('update coverage set ok=0')
+        self.assertNotIn('calibration', self.progress())
+
+    def test_live_routes_and_abstention(self):
+        self.seed()
+        self.db.execute("update ledger set operation='vision', task='auxiliar' where rowid=11")
+        self.db.execute("update ledger set model='o3' where rowid=12")
+        self.assertEqual([x[1:] for x in self.progress()['calibration'] if x[0]=='5h'], [
+            ['gpt-5.3-codex', 'principal', 6, 12, 4, True],
+            ['gpt-5.3-codex', 'vision', 1, 3, 0, False],
+            ['o3', 'principal', 1, 2, 0, False]])
+        self.db.execute("update ledger set origin='não confirmado' where rowid=12")
+        self.assertNotIn('calibration', self.progress())
+        self.db.execute("update ledger set origin='assinatura', model='gpt-5-private' where rowid=12")
+        self.assertNotIn('calibration', self.progress())
+
+    def test_failed_check_and_renewal_remove_progress_not_prior_shares(self):
+        self.seed()
+        self.db.execute('update five_hour set u=u+3 where t=?',(self.stamp,))
+        self.db.execute('update samples set r=?',(self.stamp,))
+        page = self.progress()
+        self.assertNotIn('calibration', page)
+        self.assertIn('short_pp', page)
+
+    def test_progress_limit_resets_instead_of_reporting_evicted_trials(self):
+        self.stamp = self.start+65*300
+        self.db.execute('update coverage set t=?', (self.stamp,))
+        self.db.execute("update pace_meta set v=? where k='last_good'", (self.stamp,))
+        self.readings('samples', [1]*65, self.start+604800)
+        for i in range(1, 65):
+            self.job(i, 1, model=f'gpt-5.{i}')
+        self.db.execute('delete from samples where t=?', (self.stamp,))
+        self.assertEqual(len(self.progress()['calibration']), 64)
+        self.db.execute('insert into samples values(?,?,?)', (self.stamp, 65, self.start+604800))
+        self.job(65, 1, model='gpt-5.65')
+        self.assertEqual(self.progress()['calibration'], [['week', 'gpt-5.65', 'principal', 1, 1, 0, False]])
+
+    def test_claude_scale_is_not_a_codex_route(self):
+        self.seed('anthropic')
+        self.db.execute("update pace_meta set v=? where k='pace2'",
+                        (json.dumps(dict(provider='anthropic',cost_model='claude-v1')),))
+        page = self.progress()
+        self.assertNotIn('calibration', page)
+        self.assertIn('short_pp', page)
+
     def test_independent_predictions_and_baselines(self):
         self.seed()
         for short, scale in ((True, 1), (False, .5)):
@@ -168,6 +259,8 @@ class Attribution(unittest.TestCase):
         self.db.execute('update ledger set inp=1000')
         self.readings('five_hour', [1]*12)
         self.assertEqual(self.shares(), {})  # no advantage over a constant
+        short = [r for r in self.progress()['calibration'] if r[0]=='5h']
+        self.assertEqual(short, [['5h', 'gpt-5.3-codex', 'principal', 6, 6, 6, False]])
 
     def test_nonisolated_validation_and_unsupported_mix(self):
         self.seed()

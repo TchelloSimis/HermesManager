@@ -24,22 +24,7 @@ import java.util.function.IntConsumer
 object PaceUI {
     @JvmStatic fun hot(a: Main) = a.c(if (a.dark) "#ffb2dd" else "#80416a")
 
-    @JvmStatic fun colors(a: Main) {
-        val tone = a.s.pref.getInt("pace_palette", 0)
-        if (tone == 0) return // Main owns dynamic colors and the system fallback.
-        val iris = tone == 1
-        fun color(day: String, night: String) = a.c(if (a.dark) night else day)
-        a.bg = if (iris) color("#faf9ff", "#14151d") else color("#f5fbf7", "#101b18")
-        a.fg = if (iris) color("#191b25", "#efeff9") else color("#14201d", "#e5f1ea")
-        a.accent = if (iris) color("#404f94", "#b5c4ff") else color("#136651", "#95debf")
-        a.panel = if (iris) color("#eeedf6", "#21232e") else color("#e6f0ea", "#1d2b26")
-        a.tint = if (iris) color("#e6e6f1", "#282b37") else color("#deeae4", "#253732")
-        a.soft = if (iris) color("#dce2ff", "#29365e") else color("#b9eed9", "#154c40")
-        a.disk = if (!a.dark) Color.WHITE else a.c(if (iris) "#414559" else "#40564c")
-        a.track = Screen.blend(a.panel, a.fg, .17f)
-        a.muted = Screen.blend(a.fg, a.bg, .26f)
-        a.window.setBackgroundDrawable(ColorDrawable(a.bg))
-    }
+    @JvmStatic fun colors(a: Main) = Palettes.apply(a)
 
     @JvmStatic fun weight(t: TextView, w: Int): TextView {
         t.typeface = Typeface.create(Typeface.DEFAULT, w, false)

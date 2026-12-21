@@ -463,9 +463,14 @@ def _evidence(c, claude, low, high):
     return take
 
 
-def _window_shares(c, provider, epoch, stamp, short):
+def _window_shares(c, provider, epoch, stamp, short, progress):
     import telemetry
     claude = provider=='anthropic'
+    # A single interval already shows progress. Without that readout the
+    # first possible prediction still needs ten intervals. Claude's shared
+    # scale is not an independent model/operation trial.
+    disclose = progress is not None and not claude
+    minimum = 2 if disclose else 11
     if (c.execute("select v from pace_meta where k='provider'").fetchone() != (provider,)
             or not c.execute('select count(*)>0 and min(ok is 1 and t is ?) from coverage', (stamp,)).fetchone()[0]
             or c.execute('select 1 from reconciliation where ambiguous>0 limit 1').fetchone()):
@@ -482,14 +487,14 @@ def _window_shares(c, provider, epoch, stamp, short):
         while start and rows[start-1][2]==rows[start][2] and rows[start-1][1]<=rows[start][1]:
             start -= 1
         rows = rows[start:]
-        if len(rows)<11:
+        if len(rows)<minimum:
             return {}
         high = rows[-1][0]
     else:
         low = max(epoch+1, stamp-90*86400)
         cursor = c.execute('select t,u,r from samples where t between ? and ? order by t', (low,stamp))
-        prefix = cursor.fetchmany(11)
-        if len(prefix)<11:
+        prefix = cursor.fetchmany(minimum)
+        if len(prefix)<minimum:
             return {}
         rows = chain(prefix, cursor)
         high = stamp
@@ -558,17 +563,23 @@ def _window_shares(c, provider, epoch, stamp, short):
         trials.clear()
     if short and max(sum(results.values()), fsum(results.values()))>budget:
         return {}  # guard rounding differences for simultaneous jobs
+    if disclose and trials and prev[2]>stamp:
+        for (model,operation), trial in sorted(trials.items()):
+            if trial.train and model.isascii():  # failed checks leave an empty trial
+                progress.append(('5h' if short else 'week', model, operation,
+                                 len(trial.train), fsum(y for _,y in trial.train),
+                                 len(trial.checks), trial.ready()))
     return results
 
 
-def shares(c, provider, epoch, stamp, short: bool) -> dict[int,float]:
+def shares(c, provider, epoch, stamp, short: bool, *, progress=None) -> dict[int,float]:
     """Estimated percentage points keyed by private ledger rowid, never a balance."""
     if (provider not in ('codex','anthropic') or type(short) is not bool
             or provider=='anthropic' and not short or type(epoch) is not int
             or type(stamp) is not int or not 0<epoch<stamp):
         return {}
     try:
-        return _window_shares(c,provider,epoch,stamp,short)
+        return _window_shares(c,provider,epoch,stamp,short,progress)
     except sqlite3.OperationalError as exc:
         # Old fixtures may not have all evidence tables. Don't hide other
         # failures such as an interrupted query or an unreadable database.

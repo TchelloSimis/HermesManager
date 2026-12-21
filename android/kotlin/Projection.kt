@@ -8,6 +8,8 @@ import java.util.TreeMap
 class Projection private constructor(p: Pace) {
     @JvmField val usual: NavigableMap<Long, Double> = TreeMap()
     @JvmField val future: NavigableMap<Long, DoubleArray> = TreeMap()
+    // Proveniência dos marcos efetivamente alcançados na análise semanal.
+    @JvmField val sources: NavigableMap<Long, String> = TreeMap()
     @JvmField var basis = "Sem histórico suficiente"
     @JvmField var provisional = false
     @JvmField var usualProvisional = false
@@ -16,7 +18,68 @@ class Projection private constructor(p: Pace) {
     private val origin = p.t
 
     companion object {
+        const val PERSONAL = "personal-v2"
+        const val MINI = "chronos-3-mini@452ad96b913e2b78"
+        const val PROJECTED = "projection-v2"
         private val HOURS = intArrayOf(6, 24, 48)
+        @JvmStatic fun horizons() = HOURS + intArrayOf(72, 96)
+
+        fun combine(hours: Int, personal: DoubleArray?, mini: FloatArray?, pred: Array<DoubleArray?>, j: Int): String {
+            val history = personal?.takeIf(::valid)
+            val model = mini?.takeIf { hours in HOURS && it.size == 3 }
+                ?.let { row -> DoubleArray(3) { row[it].toDouble() } }?.takeIf(::valid)
+            pred[j] = when {
+                model == null -> history
+                history == null -> model
+                else -> DoubleArray(3) { (history[it] + model[it]) / 2 }
+            }
+            return when {
+                model == null -> PERSONAL
+                history == null -> MINI
+                else -> "$PERSONAL+$MINI"
+            }
+        }
+
+        fun issuedSource(source: String, raw: DoubleArray?, shown: DoubleArray?): String = when {
+            raw == null -> "$PROJECTED:dias-semelhantes"
+            raw.contentEquals(shown) -> source
+            else -> "$source+$PROJECTED:monotone"
+        }
+
+        // Só três linhas do ONNX. A continuação reaproveita a última âncora
+        // aceita, nunca uma quarta saída ou uma taxa extrapolada.
+        @JvmStatic fun weekly(p: Pace, outputs: Array<out FloatArray?>?, pred: Array<DoubleArray?>): Projection {
+            val routes = Array(HOURS.size) { i ->
+                val h = HOURS[i]
+                if (p.t > 0 && p.t + h * Pace.HOUR <= p.reset) {
+                    combine(h, p.forecast(h), outputs?.getOrNull(i), pred, i)
+                } else {
+                    pred[i] = null
+                    PERSONAL
+                }
+            }
+            val f = make(p, pred)
+            if (f.future.isEmpty()) return f
+            val anchors = TreeMap<Long, String>()
+            for (i in HOURS.indices) {
+                val at = p.t + HOURS[i] * Pace.HOUR
+                val raw = pred[i] ?: continue
+                anchors[at] = issuedSource(routes[i], raw, f.future.getValue(at))
+            }
+            val checks = if (f.provisional) intArrayOf(1, 3, 6) else horizons()
+            for (at in checks.map { p.t + it * Pace.HOUR } + f.future.lastKey()) {
+                if (at !in f.future) continue
+                f.sources[at] = f.provisionalSource ?: anchors[at] ?: run {
+                    // Entre âncoras o perfil pessoal chega à próxima; após a
+                    // última, as trajetórias partem da distribuição já exibida.
+                    val anchor = anchors.ceilingEntry(at) ?: anchors.floorEntry(at)
+                    val prefix = anchor?.let { "${it.value}+" }.orEmpty()
+                    prefix + "$PROJECTED:dias-semelhantes"
+                }
+            }
+            return f
+        }
+
         private const val PATHS = 201
         private const val STEP = Pace.HOUR / 4
 

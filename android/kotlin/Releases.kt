@@ -3,6 +3,7 @@ package br.com.tchello.pace
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -26,6 +27,7 @@ import javax.net.ssl.HttpsURLConnection
 object Releases {
     const val DAY = 86400L
     const val LIMIT = 512 * 1024
+    const val ROW = "release-row"
     const val PANEL = "release-panel"
     const val AUTO = "release-auto"
     private const val NUM = "(0|[1-9][0-9]*)"
@@ -70,7 +72,7 @@ object Releases {
     }
 
     // Kept independent: an Android-only release must not trigger a bridge update.
-    const val BUNDLED_BRIDGE = "1.2.0"
+    const val BUNDLED_BRIDGE = "1.3.0"
     private val bridgeLine = Regex("""Bridge: ($NUM\.$NUM\.$NUM)""")
     private fun announced(body: String?): String? {
         val line = body?.lineSequence()?.filter { it.startsWith("Bridge:") }?.singleOrNull() ?: return null
@@ -156,7 +158,8 @@ object Releases {
                 }
                 r.endObject()
                 if (draftSeen && preSeen && tag != null && stable(tag) && r.peek() == JsonToken.END_DOCUMENT) {
-                    return Result(tag, Error.NONE, 0, bridge?.takeUnless { newer(it, tag) })
+                    val wait = (seconds(reset) - now).coerceIn(0L, DAY)
+                    return Result(tag, Error.NONE, wait, bridge?.takeUnless { newer(it, tag) })
                 }
             }
         } catch (_: IOException) {
@@ -186,12 +189,11 @@ object Releases {
             c.setRequestProperty("User-Agent", "Hermes-Manager")
             c.setRequestProperty("X-GitHub-Api-Version", "2026-03-10")
             val code = c.responseCode
-            if (code != 200) {
-                val reset = if (c.getHeaderField("X-RateLimit-Remaining") == "0") c.getHeaderField("X-RateLimit-Reset") else null
-                return response(code, null, c.getHeaderField("Retry-After"), reset, System.currentTimeMillis() / 1000)
-            }
+            val reset = if (c.getHeaderField("X-RateLimit-Remaining") == "0") c.getHeaderField("X-RateLimit-Reset") else null
+            val now = System.currentTimeMillis() / 1000
+            if (code != 200) return response(code, null, c.getHeaderField("Retry-After"), reset, now)
             if (c.contentLengthLong > LIMIT) return Result(Error.INVALID)
-            return c.inputStream.use { response(code, it, null, null, 0) }
+            return c.inputStream.use { response(code, it, null, reset, now) }
         } finally {
             c.disconnect()
         }
@@ -218,43 +220,59 @@ object Releases {
 
     private fun settings(a: Main) = a.open && !a.isDestroyed && !a.isFinishing && a.page == 3
 
+    fun available(a: Main): String? {
+        val source = slug(a)
+        val p = prefs(a)
+        if (!repo(source) || source != p.getString("source", null)) return null
+        return p.getString("tag", null)?.takeIf { newer(it, version(a)) }
+    }
+
     @JvmStatic fun section(a: Main) {
         if (!repo(slug(a))) return
-        Controls.section(a, "Atualizações")
-        val panel = Panel(a)
-        a.body.addView(panel, -1, -2)
-        panel.paint()
+        a.body.addView(Row(a), -1, -2)
+    }
+
+    @JvmStatic fun startup(a: Main) {
+        current = WeakReference(a)
+        start(a, false)
+    }
+
+    fun entered(a: Main) {
+        visible(a)
+        start(a, false)
     }
 
     @JvmStatic fun visible(a: Main) {
-        if (!settings(a) || !repo(slug(a))) return
+        if (!settings(a)) return
         current = WeakReference(a)
         refresh(a)
-        if (prefs(a).getBoolean(AUTO, true)) start(a, false)
     }
 
     private fun refresh(a: Main?) {
-        if (a == null || !settings(a)) return
-        a.body.findViewWithTag<Panel>(PANEL)?.paint()
+        if (a == null || !a.open || a.isDestroyed || a.isFinishing) return
+        val dock = a.dockOrNull() ?: return
+        val latest = available(a)
+        dock.tab(3).updateBadge(latest != null)
+        dock.pages[3]?.findViewWithTag<Row>(ROW)?.paint(latest)
+        a.dialog?.window?.decorView?.findViewWithTag<Panel>(PANEL)?.paint()
     }
 
     @JvmStatic fun start(a: Main, manual: Boolean) {
-        if (!settings(a) || flight != null) return
+        if (a.isDestroyed || a.isFinishing || flight != null || (manual && !settings(a))) return
         val slug = slug(a) ?: return
         if (!repo(slug) || !local(version(a))) return
         val transport = if (bench(a)) fixture ?: return else Transport(::fetch)
         val p = prefs(a)
         val now = a.now()
-        if (slug == p.getString("source", "")) {
-            val attempt = p.getLong("attempt", 0)
-            if (!manual && (fresh(attempt, now) || fresh(p.getLong("at", 0), now))) return
-            if (p.getLong("until", 0) > now && now >= attempt) return
-        }
+        if (!manual && !p.getBoolean(AUTO, true)) return
+        val same = slug == p.getString("source", "")
+        if (same && p.getLong("until", 0) > now) return
         current = WeakReference(a)
         val id = Any()
         flight = id
-        p.edit().putString("source", slug).putLong("attempt", now)
-            .remove("at").remove("until").remove("tag").remove("bridge").remove("error").apply()
+        val edit = p.edit().putString("source", slug).putLong("attempt", now).remove("until").remove("error")
+        if (!same) edit.remove("at").remove("tag").remove("bridge")
+        edit.apply()
         refresh(a)
         val ui = Handler(Looper.getMainLooper())
         val timeout = Runnable { finish(id, p, Result(Error.TIMEOUT)) }
@@ -281,13 +299,61 @@ object Releases {
         flight = null
         val a = current.get()
         val now = a?.now() ?: (System.currentTimeMillis() / 1000)
-        p.edit().putLong("at", now).putString("tag", result.tag).putString("error", result.error.text)
-            .putString("bridge", result.bridge).putLong("until", now + result.waitSeconds).apply()
+        val edit = p.edit().putString("error", result.error.text).putLong("until", now + result.waitSeconds)
+        if (result.error == Error.NONE) {
+            edit.putLong("at", now).putString("tag", result.tag).putString("bridge", result.bridge)
+        }
+        edit.apply()
         refresh(a)
     }
 
+    private class Row(val a: Main) : LinearLayout(a) {
+        private val value = a.label("", 14, a.muted)
+
+        init {
+            tag = ROW
+            orientation = HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10))
+            contentDescription = "Atualizações"
+            a.touch(this, a.panel, 20) {
+                if (settings(a)) PaceUI.sheet(a, "Atualizações", Panel(a))
+            }
+            val top = a.dp(4).toFloat()
+            val bottom = a.dp(20).toFloat()
+            val shape = a.shape(a.panel, 20).apply {
+                cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
+            }
+            background = RippleDrawable(ColorStateList.valueOf((a.fg and 0xffffff) or 0x20000000), shape, null)
+            val title = PaceUI.weight(a.label("Atualizações", 16, a.fg), 550)
+            if (a.large() || a.narrow()) {
+                val labels = a.box(false)
+                labels.addView(title, -1, -2)
+                labels.addView(value, -1, -2)
+                a.flex(this, labels)
+            } else {
+                a.flex(this, title)
+                value.maxWidth = a.dp(150)
+                addView(value)
+            }
+            addView(a.label("  ›", 22, a.accent).apply { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO })
+            paint(available(a))
+        }
+
+        fun paint(latest: String?) {
+            val installed = version(a)?.takeIf(::local)
+            value.text = if (latest == null) installed.orEmpty() else "${latest.removePrefix("v")} disponível"
+            value.visibility = if (value.text.isEmpty()) GONE else VISIBLE
+            value.setTextColor(if (latest == null) a.muted else a.accent)
+            stateDescription = value.text
+        }
+    }
+
     class Panel(@JvmField val a: Main) : LinearLayout(a) {
-        @JvmField val status = a.label("", 16, a.fg)
+        @JvmField val status = a.label("", 14, a.muted)
+        private val callout = a.box(true)
+        private val latest = a.label("", 22, a.accent)
+        private val installed = a.label("", 16, a.fg)
         @JvmField val check: TextView
         @JvmField val open: TextView
         @JvmField val automatic = MaterialSwitch(a)
@@ -298,9 +364,13 @@ object Releases {
             tag = PANEL
             orientation = VERTICAL
             status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            status.setPadding(0, a.dp(3), 0, a.dp(9))
-            addView(status, -1, -2)
-            open = Controls.action(a, "Ver versão no GitHub", true) {
+            val labels = a.box(false)
+            labels.addView(a.label("Nova versão", 14, a.accent), -1, -2)
+            labels.addView(latest, -1, -2)
+            callout.background = a.shape(a.tint, 20)
+            callout.setPadding(a.dp(14), a.dp(10), a.dp(8), a.dp(10))
+            a.flex(callout, labels)
+            open = Controls.action(a, "GitHub ↗", false) {
                 val url = target
                 paint()
                 if (settings(a) && url != null && url == target && !bench(a)) {
@@ -311,8 +381,16 @@ object Releases {
                     }
                 }
             }
-            addView(open, -1, -2)
-            automatic.text = "Verificar ao abrir Ajustes"
+            open.contentDescription = "Ver versão no GitHub"
+            callout.addView(open)
+            addView(callout, -1, -2)
+            val versions = a.box(true)
+            versions.minimumHeight = a.dp(56)
+            a.flex(versions, a.label("Versão instalada", 16, a.fg))
+            installed.maxWidth = a.dp(132)
+            versions.addView(installed)
+            addView(versions, -1, -2)
+            automatic.text = "Busca automática"
             automatic.setTextColor(a.fg)
             automatic.textSize = 16f
             automatic.minHeight = a.dp(52)
@@ -323,13 +401,20 @@ object Releases {
             automatic.isChecked = prefs(a).getBoolean(AUTO, true)
             automatic.setOnCheckedChangeListener { _, on ->
                 prefs(a).edit().putBoolean(AUTO, on).apply()
-                if (on) visible(a)
+                if (on) start(a, false)
             }
             addView(automatic, -1, -2)
-            addView(a.label("O GitHub vê seu IP na consulta diária.", 14, a.muted), -1, -2)
-            addView(View(a), 1, a.dp(10))
-            check = Controls.action(a, "Verificar agora", false) { start(a, true) }
-            addView(check, -1, -2)
+            check = Controls.action(a, "Buscar agora", false) { start(a, true) }
+            if (a.large() || a.narrow()) {
+                addView(status, -1, -2)
+                addView(check, -1, -2)
+            } else {
+                val footer = a.box(true)
+                a.flex(footer, status)
+                footer.addView(check)
+                addView(footer, -1, -2)
+            }
+            paint()
         }
 
         override fun onDetachedFromWindow() {
@@ -344,44 +429,36 @@ object Releases {
 
         fun paint() {
             removeCallbacks(expire)
-            target = null
             val p = prefs(a)
             val now = a.now()
-            val installed = version(a)
-            val repo = slug(a)
-            val at = if (repo == p.getString("source", "")) p.getLong("at", 0) else 0L
-            val tag = p.getString("tag", "").orEmpty()
-            val error = p.getString("error", "").orEmpty()
-            val valid = local(installed)
-            val fresh = fresh(at, now)
-            val until = p.getLong("until", 0)
-            val limited = fresh && until > now
-            var text = if (valid) "Instalada: $installed" else "Versão instalada não reconhecida."
-            if (flight != null) text += "\nConsultando o GitHub…" else if (valid && fresh) {
-                when {
-                    error.isNotEmpty() -> text += "\n$error"
-                    newer(tag, installed) -> {
-                        target = link(repo, tag)
-                        text = "Versão ${tag.removePrefix("v")} disponível\n$text"
-                    }
-                    stable(tag) -> text += "\nNenhuma versão mais nova."
-                    else -> text += "\n${Error.INVALID.text}"
-                }
-                val label = if (error.isEmpty()) "Verificação" else "Tentativa"
-                text += "\n$label · ${a.date(at, "dd/MM HH:mm")}"
-                if (limited) text += "\nTente após ${a.date(until, "dd/MM HH:mm:ss")}."
-                val next = if (limited) until else at + DAY
-                if (isAttachedToWindow) postDelayed(expire, 1000 * (next - now))
+            val version = version(a)
+            val valid = local(version)
+            installed.text = if (valid) version else "—"
+            val source = slug(a)
+            val same = source == p.getString("source", "")
+            val tagName = available(a)
+            target = link(source, tagName)
+            latest.text = tagName?.removePrefix("v")
+            callout.visibility = if (target == null) GONE else VISIBLE
+            open.visibility = callout.visibility
+            val until = if (same) p.getLong("until", 0) else 0L
+            val limited = until > now
+            val at = if (same) p.getLong("at", 0) else 0L
+            val error = if (same) p.getString("error", "").orEmpty() else ""
+            val stamp = a.date(at, "dd/MM HH:mm")
+            var text = when {
+                !valid -> "Versão instalada não reconhecida."
+                flight != null -> "Verificando…"
+                error.isNotEmpty() -> error
+                at <= 0 || !stable(p.getString("tag", null)) -> ""
+                target != null -> "Última busca · $stamp"
+                else -> "Em dia · $stamp"
+            }
+            if (limited) {
+                text += "\nTente após ${a.date(until, "dd/MM HH:mm:ss")}."
+                if (isAttachedToWindow) postDelayed(expire, 1000 * (until - now))
             }
             status.text = text
-            status.setTextColor(if (target != null) a.accent else a.fg)
-            val notice = a.body.findViewWithTag<TextView>("release-notice")
-            if (notice != null) {
-                notice.text = if (target == null) "" else "Atualização disponível · ${tag.removePrefix("v")}   ›"
-                notice.visibility = if (target == null) GONE else VISIBLE
-                notice.setOnClickListener { open.performClick() }
-            }
-            open.visibility = if (target == null) GONE else VISIBLE
             check.isEnabled = valid && flight == null && !limited
             check.alpha = if (check.isEnabled) 1f else .55f
             automatic.isEnabled = valid

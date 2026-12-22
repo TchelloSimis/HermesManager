@@ -41,7 +41,7 @@ Você precisa de Android 11 ou superior, um computador Linux com o Hermes e Tail
 
 A atividade funciona sem assinatura. Para acompanhar o saldo, [informe as leituras do plano](bridge/PROVIDERS.md). No Codex, a entrada é manual. No Claude, você também pode usar a `statusLine` do Claude Code.
 
-Na [versão 1.7.0](docs/RELEASE.md), o modelo calcula uma previsão para cada hora até a renovação. Entre horas, a linha e a faixa usam passos de 15 minutos. O Plano separa o fim estimado do risco com uso alto.
+Na [versão 1.7.0](docs/RELEASE.md), o modelo calcula uma previsão para cada hora até a renovação. Entre horas, a linha e a faixa usam passos de 15 minutos. O Plano separa o fim estimado do risco com uso alto. Com histórico suficiente, o app testa correções da previsão e da faixa em ciclos posteriores antes de aplicá-las.
 
 Já usa o app? Instale o novo APK por cima do anterior para manter o vínculo. A aba **Gateway** avisa quando a ponte precisa de [atualização](docs/UPDATES.md).
 

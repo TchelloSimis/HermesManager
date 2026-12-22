@@ -6,6 +6,8 @@ O Chronos-3 Mini agora calcula o consumo acumulado para cada hora até a renova�
 
 Com pouco histórico, o ritmo de dias completos já pode ajustar a previsão central. A faixa continua experimental. O app separa o fim estimado do saldo do risco com uso alto e acompanha também o erro em 1, 3 e 12 horas.
 
+A faixa pode estreitar ou ampliar conforme os erros observados em cada prazo. Antes de aplicar uma correção, o app a testa em ciclos posteriores aos usados para calculá-la. Sem evidência suficiente, mantém a faixa original.
+
 Instale o APK por cima do anterior, sem refazer o vínculo ou atualizar a ponte.
 
 Android 11 ou superior · `br.com.tchello.pace` · `versionCode 29` · [Instalação](SETUP.md) · [Atualizações](UPDATES.md)

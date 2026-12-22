@@ -91,6 +91,14 @@ internal class ForecastSheet(private val a: Main) {
         if (f != null && future.isEmpty() && a.engine.contains("indisponível")) {
             body.addView(a.label("Chronos-3 Mini indisponível", 15, a.muted))
         }
+        if (f != null && f.calibration.isNotEmpty()) {
+            heading("Ajuste da faixa")
+            for ((h, rule) in f.calibration) {
+                val state = if (rule.active) "${rule.covered} de ${rule.held} na faixa de teste"
+                    else "${rule.count} comparações · sem ajuste"
+                pair(details, "$h h", state)
+            }
+        }
         if (f != null && f.weights.isNotEmpty()) {
             heading("Peso do Chronos-3 Mini")
             for ((h, weight) in f.weights) {

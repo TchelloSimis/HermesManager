@@ -10,6 +10,24 @@ class WeeklyDirectTest {
     }
     private fun rows(vararg values: Int) = Array(values.size) { i -> FloatArray(3) { values[i].toFloat() } }
 
+    @Test fun onlyNarrowAfterLaterCyclesConfirmCoverageAndError() {
+        val fit = List(24) { i -> WeeklyBands.Case(1L + i / 8, 50.0, 0.0, 10.0, 30.0, 6.0) }
+        val good = WeeklyBands.learn(fit)
+        check(good.active && good.shift < 0 && good.scale < 1)
+        check(!WeeklyBands.learn(fit.take(16)).active)
+        check(!WeeklyBands.learn(fit.map { it.copy(reset=1) }).active)
+        val reversal = fit.take(16) + fit.takeLast(8).map { it.copy(actual=29.0) }
+        check(!WeeklyBands.learn(reversal).active)
+        val p = series(96, 24*h)
+        val dense = Array(175) { i -> floatArrayOf(0f, maxOf(0,i-6).toFloat(), 35f) }
+        val normal = Projection.weekly(p,dense,arrayOfNulls(3))
+        val tuned = Projection.weekly(p,dense,arrayOfNulls(3),emptyMap(),mapOf(6 to good))
+        check(tuned.raw[6]!!.contentEquals(normal.raw[6]!!))
+        check(tuned.future.getValue(p.t+6*h)[2] < normal.future.getValue(p.t+6*h)[2])
+        check(tuned.future.getValue(p.t+24*h).contentEquals(normal.future.getValue(p.t+24*h)))
+        check(tuned.future.values.zipWithNext().all { (a,b) -> a.indices.all { a[it] <= b[it] } })
+    }
+
     @Test fun hourlyModelUsesRealLeadsAndStopsAtRenewal() {
         val p = series(96, 50*h + 600)
         val dense = Array(175) { i -> FloatArray(3) { maxOf(0, i-6).toFloat() } }

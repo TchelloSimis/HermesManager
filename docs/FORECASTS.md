@@ -15,6 +15,14 @@ Sem comparador maduro para o prazo, os últimos quatro blocos completos de 24 h 
 
 Antes de ligar os pontos, a regressão isotônica reúne médias de blocos adjacentes em conflito por quantil. Assim, um pico isolado não força todo o resto da semana para cima. A faixa é experimental. Os erros e os pares maduros são acompanhados em 1, 3, 6, 12, 24, 48, 72 e 96 h; a comparação entre métodos também inclui a renovação. Demais horas com duas fontes maduras usam pesos iguais. A versão do modelo isola os novos pares dos antigos.
 
+## Calibração pessoal da faixa
+
+`weekly_raw` guarda a previsão horária anterior à correção, separada de `issued` (o que a pessoa viu). Não se reconstituem previsões antigas. As chaves de vínculo, provedor, versão do modelo e ciclo, o limite de 90 dias e as condições de emissão são verificados novamente. Por prazo, só entram janelas sem sobreposição, com a primeira leitura até seis minutos após o alvo, sem corte, e antes da renovação. Uma falha nesse mecanismo não impede a previsão base.
+
+O ajuste precisa de pelo menos 12 casos de treino em dois ou mais ciclos e oito casos posteriores em ciclos separados do treino. A divisão não corta um ciclo e pode exigir mais dados. Prazos longos podem nunca atingir essa amostra dentro da retenção. Sem suporte permanece a faixa original. Se o treino inclui esgotamento, não inferimos demanda censurada. A correção candidata usa metade da mediana dos resíduos de demanda (máximo de 5 pontos em módulo). O fator da faixa vem do erro absoluto dividido pela largura do lado correspondente, com piso de 0,5 ponto no divisor. Usa-se o posto `ceil(0,8 × (n + 1))`, limitado o fator a 0,5–2.
+
+A regra congelada só é usada se, no bloco posterior, o erro absoluto médio do saldo não piorar, pelo menos 80% dos saldos ficarem dentro da faixa e cair o escore de intervalo (largura mais dez vezes a distância para fora). O teste seleciona a regra; não comprova cobertura futura. Entre prazos, as correções em pontos variam linearmente até o próximo marco, voltando a zero no marco sem regra. A projeção final mantém os quantis ordenados e acumulados não decrescentes. Não há garantia de cobertura, especialmente quando muda a rotina.
+
 ## Como o peso muda
 
 A tabela local `weekly_pairs` registra as duas medianas originais, antes da mistura, apenas após sincronização confirmada, com leitura de até 15 minutos e alvo ainda futuro. A primeira emissão por origem e prazo prevalece. Há no máximo um par pendente por prazo e trecho contínuo. O registro guarda prazo de renovação, valor inicial, época do vínculo, provedor e versão dos métodos; não leva conteúdo de sessões. A retenção acompanha os 90 dias das leituras. Uma troca de imagem elimina origens ausentes ou corrigidas. Os erros são recalculados com as leituras ainda disponíveis, não persistem em um acumulador separado.

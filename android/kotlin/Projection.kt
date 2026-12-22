@@ -18,6 +18,8 @@ class Projection private constructor(p: Pace) {
     @JvmField var centralAt = 0L
     @JvmField var earlyShape = false
     @JvmField var hourly = false
+    val raw = mutableMapOf<Int, DoubleArray>()
+    val calibration = mutableMapOf<Int, WeeklyBands.Rule>()
     @JvmField var initialBlend = false
     @JvmField val candidates = mutableMapOf<Int, WeeklyBlend.Candidates>()
     @JvmField val weights = mutableMapOf<Int, WeeklyBlend.Weight>()
@@ -68,8 +70,9 @@ class Projection private constructor(p: Pace) {
             return DoubleArray(3) { low[it] + maxOf(0.0, high[it] - low[it]) * part / Pace.HOUR }
         }
 
-        @JvmStatic fun weekly(p: Pace, outputs: Array<out FloatArray?>?, pred: Array<DoubleArray?>,
-                              learned: Map<Int, WeeklyBlend.Weight>): Projection {
+        @JvmStatic @JvmOverloads fun weekly(p: Pace, outputs: Array<out FloatArray?>?, pred: Array<DoubleArray?>,
+                              learned: Map<Int, WeeklyBlend.Weight>,
+                              rules: Map<Int, WeeklyBands.Rule> = emptyMap()): Projection {
             pred.fill(null)
             val f = Projection(p)
             val points = TreeMap<Long, DoubleArray>()
@@ -135,6 +138,15 @@ class Projection private constructor(p: Pace) {
                 if (direct != null && p.reset !in points) anchor(0, seconds, remaining(direct, seconds), 5)
             }
             val adjusted = if (dense == null) points else monotone(points)
+            if (dense != null) {
+                for (h in scoredHours()) {
+                    val at = p.t + h * Pace.HOUR
+                    if (at >= p.reset) continue
+                    f.raw[h] = adjusted.getValue(at).clone()
+                    rules[h]?.let { f.calibration[h] = it }
+                }
+                f.calibrate(adjusted, routes)
+            }
             f.project(p, adjusted, direct != null)
             if (f.future.isEmpty()) return f
             val anchors = TreeMap<Long, String>()
@@ -231,6 +243,34 @@ class Projection private constructor(p: Pace) {
             }
             return similar
         }
+    }
+
+    private fun calibrate(points: TreeMap<Long, DoubleArray>, routes: TreeMap<Long, String>) {
+        if (calibration.values.none { it.active }) return
+        val adjustments = TreeMap<Long, DoubleArray>()
+        adjustments[origin] = DoubleArray(3)
+        adjustments[points.lastKey()] = DoubleArray(3)
+        for ((h, q) in raw) {
+            val next = calibration[h]?.apply(q) ?: q
+            adjustments[origin + h * Pace.HOUR] = DoubleArray(3) { next[it] - q[it] }
+        }
+        // Taper to zero at the next unsupported lead. Never project a short
+        // correction through the tail or beyond the last scored horizon.
+        val last = origin + scoredHours().last() * Pace.HOUR
+        for ((at, q) in points) {
+            if (at > last) break
+            val a = adjustments.floorEntry(at) ?: continue
+            val b = adjustments.ceilingEntry(at) ?: continue
+            val part = if (a.key == b.key) 0.0 else (at-a.key).toDouble() / (b.key-a.key)
+            val corrected = DoubleArray(3) { maxOf(0.0, q[it] + a.value[it]*(1-part) + b.value[it]*part) }
+            corrected[0] = minOf(corrected[0], corrected[1])
+            corrected[2] = maxOf(corrected[2], corrected[1])
+            if (!corrected.contentEquals(q)) {
+                routes[at] = routes.getValue(at) + ":calibrated"
+                points[at] = corrected
+            }
+        }
+        points.putAll(monotone(points))
     }
 
     private fun project(p: Pace, points: TreeMap<Long, DoubleArray>, direct: Boolean = false) {

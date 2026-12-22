@@ -37,6 +37,7 @@ class WeeklyJournalTest {
             fun issue(delay: Long = 0) {
                 val f = Projection.make(p, null)
                 f.candidates[6] = WeeklyBlend.Candidates(15.0, 2.0)
+                f.raw[6] = doubleArrayOf(0.0, 5.0, 9.0)
                 WeeklyJournal.issue(db, p, epoch, "codex", f,
                     Clock.fixed(Instant.ofEpochSecond(p.t + delay), ZoneOffset.UTC))
             }
@@ -49,14 +50,20 @@ class WeeklyJournalTest {
                 if (i == 1 || i == 72 || i == 144) issue()
             }
             check(count() == 3L)
+            fun rawCount() = DatabaseUtils.longForQuery(db, "SELECT count(*) FROM weekly_raw", null)
+            check(rawCount() == 3L)
+            val sample = WeeklyJournal.calibration(db, p, epoch, "codex", p.t)
+            check(sample.getValue(6).count == 3 && !sample.getValue(6).active)
+            check(WeeklyJournal.calibration(db, p, epoch, "codex", p.t-1).getValue(6).count == 2)
+            check(WeeklyJournal.calibration(db, p, epoch, "anthropic", p.t).isEmpty())
             val scores = WeeklyJournal.learn(db, p, epoch, "codex", p.t)
             check(scores.getValue(6).let { it.count == 3 && it.mini > 0.5 })
             check(WeeklyJournal.learn(db, p, epoch, "anthropic", p.t).isEmpty())
             db.execSQL("UPDATE usage SET u=1 WHERE t=$start")
             WeeklyJournal.replaced(db, epoch, "codex")
-            check(count() == 2L)
+            check(count() == 2L && rawCount() == 2L)
             SyncImage.prune(db, p.t + 90 * Pace.DAY + 1)
-            check(count() == 0L)
+            check(count() == 0L && rawCount() == 0L)
         }
     }
 }

@@ -24,7 +24,7 @@ object Journal {
                     "saved_ledger", "legacy_detail", "legacy_usage", "legacy_act", "transfer", "receipt",
                     "last_good", "pace2", "incoming_usage", "incoming_act", "incoming_detail",
                     "incoming_archive", "incoming_ledger", "incoming_labels", "five_hour", "incoming_five_hour",
-                    "short_issued", "weekly_pairs"
+                    "short_issued", "weekly_pairs", "weekly_raw"
                 )) db.execSQL("DROP TABLE IF EXISTS $table")
                 create(db)
                 db.execSQL("PRAGMA user_version=2")

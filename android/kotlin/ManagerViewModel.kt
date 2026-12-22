@@ -249,7 +249,14 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
         } catch (_: RuntimeException) {
             emptyMap() // A metric failure leaves the prior neutral.
         }
-        val estimate = Projection.weekly(data, outputs, pred, weights)
+        val rules = if (outputs == null) emptyMap() else try {
+            WeeklyJournal.calibration(s.db, data, s.epoch, s.planProvider, clock.instant().epochSecond)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            emptyMap()
+        }
+        val estimate = Projection.weekly(data, outputs, pred, weights, rules)
         val routes = estimate.sources.values
         val model = when {
             unavailable && estimate.future.isEmpty() -> "Chronos-3 Mini indisponível"

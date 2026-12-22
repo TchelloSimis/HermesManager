@@ -136,6 +136,7 @@ object SyncImage {
             "UNION ALL SELECT min(t)+$FIVE_WINDOW FROM five_hour " +
             "UNION ALL SELECT min(renewal)-1 FROM calibration " +
             "UNION ALL SELECT min(renewal)-1 FROM attribution_v2 " +
+            "UNION ALL SELECT min(t)+$WINDOW FROM weekly_raw " +
             "UNION ALL SELECT min(t)+$WINDOW FROM weekly_pairs " +
             "UNION ALL SELECT min(t)+$FIVE_WINDOW FROM short_issued)")
 
@@ -146,6 +147,7 @@ object SyncImage {
         db.execSQL("DELETE FROM calibration WHERE renewal<=$now")
         db.execSQL("DELETE FROM attribution_v2 WHERE renewal<=$now")
         db.execSQL("DELETE FROM short_issued WHERE t<${fiveCutoff(now)}")
+        db.execSQL("DELETE FROM weekly_raw WHERE t<$cutoff")
         db.execSQL("DELETE FROM weekly_pairs WHERE t<$cutoff")
         if (scalar(db, "SELECT count(*) FROM transfer WHERE at<${now - 900}") > 0) discard(db)
         var before = scalar(db, "SELECT total_changes()")

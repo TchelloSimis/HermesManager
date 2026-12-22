@@ -138,7 +138,7 @@ class Projection private constructor(p: Pace) {
                 if (direct != null && p.reset !in points) anchor(0, seconds, remaining(direct, seconds), 5)
             }
             val adjusted = if (dense == null) points else monotone(points)
-            if (dense != null) {
+            if (dense != null && adjusted.isNotEmpty()) {
                 for (h in scoredHours()) {
                     val at = p.t + h * Pace.HOUR
                     if (at >= p.reset) continue

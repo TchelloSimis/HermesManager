@@ -19,7 +19,7 @@ class WeeklyDirectTest {
         val reversal = fit.take(16) + fit.takeLast(8).map { it.copy(actual=29.0) }
         check(!WeeklyBands.learn(reversal).active)
         val p = series(96, 24*h)
-        val dense = Array(175) { i -> floatArrayOf(0f, maxOf(0,i-6).toFloat(), 35f) }
+        val dense = Array(175) { i -> floatArrayOf(0f, maxOf(0,i-6).toFloat(), maxOf(35,i-6).toFloat()) }
         val normal = Projection.weekly(p,dense,arrayOfNulls(3))
         val tuned = Projection.weekly(p,dense,arrayOfNulls(3),emptyMap(),mapOf(6 to good))
         check(tuned.raw[6]!!.contentEquals(normal.raw[6]!!))

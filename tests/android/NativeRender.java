@@ -489,10 +489,31 @@ public class NativeRender {
         click("Sistema");assertEquals(0,a.s.pref.getInt("appearance",-1));
         assertTrue(a.dark);assertTrue(find(a.body,"Sistema").isSelected());assertEquals(3,a.page);
     }
+    @Test public void initialWeeklyCurve() throws Exception {
+        start("390initial",false,true);
+        a.p=new Pace();
+        for(int i=0;i<=1152;i++) a.p.add(NOW-96*3600+i*300L, i/24.0, NOW+72*3600);
+        float[][] output={{1,3,6},{2,15,54},{5,36,70},{9,61,90},{11,80,95},{9,61,90},{8,60,89}};
+        a.forecast=Projection.weekly(a.p,output,new double[3][]);
+        a.show();settle();
+        Explore plot=a.body.findViewWithTag("plan-graph");
+        assertEquals(288,plot.future.size());assertTrue(a.forecast.earlyShape);
+        assertTrue(plot.describe(NOW+9*3600).contains("Previsão"));
+        assertTrue(plot.describe(a.p.reset+1).contains("sem previsão"));
+        assertTrue(a.body.findViewWithTag("weekly-outlook").getContentDescription().toString().contains("Fim estimado"));
+        write(a.dock,"curve");
+        output[3][1]=45;
+        a.forecast=Projection.weekly(a.p,output,new double[3][]);
+        a.show();settle();
+        assertTrue(a.body.findViewWithTag("weekly-outlook").getContentDescription().toString().contains("Risco em uso alto"));
+        write(a.dock,"upper-only");
+    }
     @Test public void weeklySheet() throws Exception {
         start("390weekly",false,true);
         a.render(true);settle();View sheet=forecastDialog();
-        assertTrue(sheetText(sheet).contains("Saldo pode acabar"));write(sheet,"risk");
+        assertTrue(sheetText(sheet).contains(a.forecast.centralAt > 0 ? "Fim estimado" : "Fim com uso alto"));
+        if (a.forecast.riskAt != a.forecast.centralAt) assertTrue(sheetText(sheet).contains("Fim com uso alto"));
+        write(sheet,"risk");
         a.dialog.dismiss();settle();a.render(false);settle();
         a.displayTime=NOW+901;sheet=forecastDialog();
         assertTrue(sheetText(sheet).contains("Leitura desatualizada"));

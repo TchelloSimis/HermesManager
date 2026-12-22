@@ -58,13 +58,17 @@ internal class ForecastSheet(private val a: Main) {
             else -> "Saldo previsto"
         }
         if (f != null && future.isNotEmpty()) {
-            if (f.riskAt > 0) {
-                body.addView(PaceUI.weight(a.label("Saldo pode acabar em ${Screen.instant(a, f.riskAt)}", 16, a.error), 600), -1, -2)
+            if (f.centralAt > 0) {
+                pair(body, "Fim estimado", Screen.depletionTime(a, f.centralAt))
+            }
+            if (f.riskAt > 0 && f.riskAt != f.centralAt) {
+                pair(body, "Fim com uso alto", Screen.depletionTime(a, f.riskAt))
                 gap(body, 6)
             }
             // The final available interval need not reach the renewal.
             val end = future.lastKey()
             summary(target(end), Screen.interval(a, future.getValue(end)))
+            if (f.earlyShape) pair(details, "Entre previsões", "Ritmo inicial · 15 min")
             if (f.provisional) {
                 pair(details, "Amostra", f.basis.removePrefix("Provisória · "))
                 if (a.engine.contains("indisponível")) details.addView(a.label("Chronos-3 Mini indisponível", 15, a.muted))

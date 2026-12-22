@@ -135,7 +135,7 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
         val type = when (style) {
             0 -> if (observedFrom == p.t) "ponto, primeira leitura do ciclo" else "linha contínua, saldo do plano"
             1 -> "traços longos, dias comparáveis"
-            2 -> "traços curtos, faixa prevista"
+            2 -> "linha central e faixa prevista"
             else -> "pontos, ritmo uniforme semanal"
         }
         item.contentDescription = "$name, $type"
@@ -167,7 +167,7 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
 
     fun forecastColor(): Int {
         val last = future.lastEntry() ?: return PaceUI.hot(a)
-        return if (last.value[2] >= p.left) a.error else PaceUI.hot(a)
+        return if (last.value[1] >= p.left) a.error else PaceUI.hot(a)
     }
 
     fun stroke(type: Int) {
@@ -187,10 +187,7 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
             1 -> 2.15f
             else -> 2.9f
         }
-        if (type > 0) {
-            val intervals = if (type == 1) floatArrayOf(12 * density, 6 * density) else floatArrayOf(5 * density, 5 * density)
-            b.pathEffect = DashPathEffect(intervals, 0f)
-        }
+        if (type == 1) b.pathEffect = DashPathEffect(floatArrayOf(12 * density, 6 * density), 0f)
     }
 
     fun x(t: Long): Float = position(t)

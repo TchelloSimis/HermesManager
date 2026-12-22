@@ -41,7 +41,7 @@ Você precisa de Android 11 ou superior, um computador Linux com o Hermes e Tail
 
 A atividade funciona sem assinatura. Para acompanhar o saldo, [informe as leituras do plano](bridge/PROVIDERS.md). No Codex, a entrada é manual. No Claude, você também pode usar a `statusLine` do Claude Code.
 
-Na [versão 1.5.1](docs/RELEASE.md), você pode continuar o gesto de troca de página com outro dedo.
+Na [versão 1.6.0](docs/RELEASE.md), a linha semanal mostra a previsão central e a faixa indica a incerteza. O fim estimado do saldo aparece separado do cenário de uso alto. Entre os prazos do modelo, a curva segue seu ritmo em passos de 15 minutos quando há horários comparáveis.
 
 Já usa o app? Instale o novo APK por cima do anterior para manter o vínculo. A aba **Gateway** avisa quando a ponte precisa de [atualização](docs/UPDATES.md).
 

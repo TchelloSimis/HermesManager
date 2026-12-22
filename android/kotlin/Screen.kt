@@ -144,6 +144,8 @@ object Screen {
 
     @JvmStatic fun instant(a: Main, at: Long): String = a.date(at, "d MMM 'às' HH:mm")
 
+    fun depletionTime(a: Main, at: Long) = a.date(at, "d MMM, '≈'HH:mm")
+
     @JvmStatic fun estimated(a: Main): Boolean {
         val left = a.s.estimatedLeft
         val stamp = a.s.estimatedAt
@@ -203,9 +205,10 @@ object Screen {
                 ink = a.fg
             }
             risk > 0 -> {
-                title = "Saldo pode acabar"
-                outlook = a.date(risk, "d MMM, HH:mm")
-                ink = a.error
+                val central = a.forecast?.centralAt ?: 0L
+                title = if (central > 0) "Fim estimado" else "Risco em uso alto"
+                outlook = depletionTime(a, if (central > 0) central else risk)
+                if (central > 0) ink = a.error
             }
             end == null -> {
                 title = "Previsão até"

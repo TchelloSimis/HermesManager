@@ -1,9 +1,13 @@
-# Hermes Manager 1.5.1
+# Hermes Manager 1.6.0
 
 Bridge: 1.4.0
 
-O dock acompanha a troca de dedo durante o arrasto. A seleção mantém a escala dos demais aplicativos, sem mudar a pinça nos gráficos.
+A linha semanal mostra a previsão central. A faixa sombreada acompanha a incerteza. Toque na curva para ver o saldo e a faixa no horário escolhido.
 
-Instale o APK sem desinstalar o anterior. Esta versão não exige uma nova ponte ou um novo vínculo.
+O Plano distingue o fim estimado do saldo do risco de acabar antes com uso alto. A ficha mostra os dois cenários quando os horários diferem.
 
-Android 11 ou superior · `br.com.tchello.pace` · `versionCode 26` · [Instalação](SETUP.md) · [Atualizações](UPDATES.md)
+Com pelo menos dois dias de uso comparável, o gráfico já pode mostrar o ritmo entre previsões em passos de 15 minutos. Sem dados suficientes, mantém as lacunas. Os prazos calculados pelo Chronos-3 Mini não mudaram.
+
+Instale o APK por cima do anterior. Não é necessário atualizar a ponte ou refazer o vínculo.
+
+Android 11 ou superior · `br.com.tchello.pace` · `versionCode 28` · [Instalação](SETUP.md) · [Atualizações](UPDATES.md)

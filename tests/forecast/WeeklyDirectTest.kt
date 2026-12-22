@@ -10,6 +10,40 @@ class WeeklyDirectTest {
     }
     private fun rows(vararg values: Int) = Array(values.size) { i -> FloatArray(3) { values[i].toFloat() } }
 
+    @Test fun quartersFollowHistoryBeforeFiveDays() {
+        val p = series(96, 100*h + 600)
+        val outputs = rows(1, 16, 38, 60, 74, 80, 78)
+        outputs[1][2] = 75f
+        val f = Projection.weekly(p, outputs, arrayOfNulls(3))
+        check(f.future.keys.toList() == (p.t+900 until p.reset step 900).toList() + p.reset)
+        check(f.future.getValue(p.t+24*h)[1] == 16.0)
+        check(f.sources.size == 6 && f.candidates.isEmpty())
+        check(f.riskAt in p.t+6*h..p.t+24*h)
+        check(f.centralAt in p.t+72*h..p.t+96*h && f.centralAt > f.riskAt)
+        check(Projection.weekly(p, rows(1,16,38,40,42,45,44).also { it[1][2] = 75f },
+            arrayOfNulls(3)).let { it.riskAt > 0 && it.centralAt == 0L })
+        check(f.future.values.zipWithNext().all { (a,b) -> a.indices.all { a[it] <= b[it] } })
+        check(f.future.values.all { it[0] <= it[1] && it[1] <= it[2] })
+    }
+
+    @Test fun earlyShapeTracksTimingNotOneBurstOrIdleDays() {
+        fun simulate(slot: Int, days: Int): Projection {
+            val p = Pace()
+            var used = 0.0
+            for (i in 0..96*12) {
+                if (i % 288 == slot && i / 288 >= 4 - days) used += 3
+                p.add(start + i * 300L, used, start + 102*h)
+            }
+            return Projection.weekly(p, rows(12,14,16,18,20,12,11), arrayOfNulls(3))
+        }
+        val mid = start + 99*h
+        val early = simulate(12, 3)
+        val late = simulate(60, 3)
+        check(early.future.getValue(mid)[1] > late.future.getValue(mid)[1])
+        check(early.future.lastEntry().value.contentEquals(late.future.lastEntry().value))
+        for (days in 0..1) check(simulate(12, days).future.keys.toList() == listOf(start + 102*h))
+    }
+
     @Test fun directBeforeFiveDays() {
         val p = series(96, 71 * h + 900)
         check(p.context() != null && p.forecast(48) == null)
@@ -18,7 +52,8 @@ class WeeklyDirectTest {
         check(f.sources[p.reset] == Projection.MINI)
         val q = series(96, 100 * h)
         val long = Projection.weekly(q, rows(1, 2, 3, 5, 7, 10, 8), arrayOfNulls(3))
-        check(long.future.values.map { it[1] } == listOf(1.0, 2.0, 3.0, 5.0, 7.0, 10.0))
+        check(long.earlyShape && long.future.size == 400)
+        check(long.sources.keys.map { long.future.getValue(it)[1] } == listOf(1.0, 2.0, 3.0, 5.0, 7.0, 10.0))
     }
 
     @Test fun fractionalBoundsAndFailure() {

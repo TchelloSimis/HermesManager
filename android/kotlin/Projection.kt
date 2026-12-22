@@ -15,6 +15,8 @@ class Projection private constructor(p: Pace) {
     @JvmField var usualProvisional = false
     @JvmField var provisionalSource: String? = null
     @JvmField var riskAt = 0L
+    @JvmField var centralAt = 0L
+    @JvmField var earlyShape = false
     @JvmField val candidates = mutableMapOf<Int, WeeklyBlend.Candidates>()
     @JvmField val weights = mutableMapOf<Int, WeeklyBlend.Weight>()
     private val origin = p.t
@@ -109,7 +111,7 @@ class Projection private constructor(p: Pace) {
                 }
                 if (direct != null && p.reset !in points) anchor(0, seconds, remaining(direct, seconds), 5)
             }
-            f.project(p, points)
+            f.project(p, points, direct != null)
             if (f.future.isEmpty()) return f
             val anchors = TreeMap<Long, String>()
             for ((at, raw) in points) anchors[at] = issuedSource(routes.getValue(at), raw, f.future.getValue(at))
@@ -165,7 +167,7 @@ class Projection private constructor(p: Pace) {
         }
     }
 
-    private fun project(p: Pace, points: TreeMap<Long, DoubleArray>) {
+    private fun project(p: Pace, points: TreeMap<Long, DoubleArray>, direct: Boolean = false) {
         if (origin == 0L) return
         if (p.reset <= origin || p.reset - origin > Pace.WEEK) {
             basis = "Renovação não confirmada"
@@ -188,7 +190,7 @@ class Projection private constructor(p: Pace) {
             // Horizontes independentes podem divergir. Manter a âncora mais
             // próxima e não permitir que o consumo acumulado diminua.
             val target = DoubleArray(3) { maxOf(base[it], q[it]) }
-            connect(p, start, end, base, target)
+            connect(p, start, end, base, target, direct)
             base = target
             start = end
         }
@@ -204,12 +206,13 @@ class Projection private constructor(p: Pace) {
                 else -> "Faixa experimental"
             }
         }
-        riskAt = crossing(p.left)
+        riskAt = crossing(p.left, 2)
+        centralAt = crossing(p.left, 1)
     }
 
     // Entre totais conhecidos, seguir a fração da demanda histórica ponderada
     // até cada horário. Sem perfil, manter apenas o ponto com suporte.
-    private fun connect(p: Pace, a: Long, b: Long, low: DoubleArray, high: DoubleArray) {
+    private fun connect(p: Pace, a: Long, b: Long, low: DoubleArray, high: DoubleArray, direct: Boolean) {
         val days = p.windows(a, b - a, origin, a == origin)
         val total = days.sumOf { it.weight * it.total }
         if (days.size >= 5 && total > 0) {
@@ -218,6 +221,21 @@ class Projection private constructor(p: Pace) {
                 val part = traces.sumOf { it.day.weight * it.at(at - a) }
                 val fraction = minOf(1.0, part / total)
                 future[at] = DoubleArray(3) { low[it] + fraction * (high[it] - low[it]) }
+            }
+        } else if (direct && b - a <= Pace.DAY) {
+            // Early profile: estimate timing only, never a new total. Count each
+            // active day once, so one large job cannot dictate the whole shape.
+            val active = days.filter { it.total > 0 }
+            if (active.size >= 2 && b - a > STEP) {
+                earlyShape = true
+                val profiles = traces(p, active, b - a)
+                for (at in a + STEP until b step STEP) {
+                    val elapsed = at - a
+                    val observed = profiles.sumOf { (it.at(elapsed) / it.day.total).coerceIn(0.0, 1.0) }
+                    // One uniform pseudo-day softens the effect of isolated bursts.
+                    val fraction = (observed + elapsed.toDouble() / (b - a)) / (active.size + 1)
+                    future[at] = DoubleArray(3) { low[it] + fraction * (high[it] - low[it]) }
+                }
             }
         }
         future[b] = high
@@ -362,9 +380,9 @@ class Projection private constructor(p: Pace) {
         }
     }
 
-    private fun crossing(balance: Double): Long {
+    private fun crossing(balance: Double, quantile: Int): Long {
         // Primeiro cruzamento com suporte, sem interpolar pontos ausentes.
-        for ((at, q) in future) if (q[2] >= balance) return at
+        for ((at, q) in future) if (q[quantile] >= balance) return at
         return 0L
     }
 }

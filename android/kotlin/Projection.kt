@@ -270,6 +270,16 @@ class Projection private constructor(p: Pace) {
                 points[at] = corrected
             }
         }
+        // Do not let pooling spread a correction across an untouched checkpoint.
+        // Clamp each run to its fixed neighbours before fitting its interior.
+        val fixed = adjustments.filterValues { v -> v.all { it == 0.0 } }.keys.toSortedSet()
+        for ((a, b) in fixed.zipWithNext()) {
+            val low = points[a] ?: DoubleArray(3)
+            val high = points.getValue(b)
+            for (q in points.subMap(a, false, b, false).values) {
+                for (i in q.indices) q[i] = q[i].coerceIn(low[i], high[i])
+            }
+        }
         points.putAll(monotone(points))
     }
 

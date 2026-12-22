@@ -36,6 +36,17 @@ bash android/build.sh check
 bash android/build.sh build --mini "$MINI_LIMPO"
 ```
 
+### Conversão horária (1.7.0)
+
+Use o `assets/mini.onnx` do APK assinado 1.6.0 como entrada de referência, SHA-256 `c6490685655d25874c7e69b9a4a09cf228e23d615bf4661e78ce355c63ff2927`. O exportador abaixo gera o formato de referência, não o ativo final. A conversão só aceita os bytes fixados. Ambiente de conversão: Python 3.12, onnx 1.24.0, numpy 2.5.5. Verificação em CPU: onnxruntime 1.32.0.
+
+```bash
+python3 -B tools/hourly.py original.onnx hourly.onnx
+python3 -B tools/hourly_check.py original.onnx hourly.onnx
+```
+
+O primeiro comando exige uma saída inexistente. Confira o hash em `THIRD_PARTY.md`. O segundo compara cada prazo com a máscara de duração variável do arquivo original em seis séries sintéticas. A equivalência numérica não mede acurácia nem desempenho no telefone.
+
 ### Exportação local para verificação
 
 O [exportador](../tools/export_mini.py) parte de `config.json` e `model.safetensors` da [revisão fixada](../THIRD_PARTY.md), em diretório separado, sem outros arquivos. Não baixe pesos de terceiros nem use arquivos de vínculo. No ambiente de referência foram usados Python 3.11, PyTorch 2.16.0+cpu, `chronos-forecasting==3.0.0`, `transformers==5.27.1`, `onnx==1.23.2`, `onnxscript==0.7.2`, `onnxruntime==1.32.0` e `numpy==2.4.6`. Com essas bibliotecas já instaladas, indique dois caminhos absolutos fora do repositório:

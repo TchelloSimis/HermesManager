@@ -35,7 +35,7 @@ val assetsTask = tasks.register<Sync>("prepareManagerAssets") {
         verified(depsRoot.resolve("ort.aar"), "8e8dbb412ed4939675a157702f0c1e3621b436a645af7f7244536ac20bfad628")
         verified(depsRoot.resolve("LICENSE"), "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c")
         verified(depsRoot.resolve("ThirdPartyNotices.txt"), "d8696258afcf9df7827a5e01d6b6d55ee9b461b4e82020f5f48242deb9cc2270")
-        mini?.let { verified(it, "c6490685655d25874c7e69b9a4a09cf228e23d615bf4661e78ce355c63ff2927") }
+        mini?.let { verified(it, "271f12a8b614293404b7a936ab56a9658c352966a0c13eac15f936cf68930cd7") }
     }
 }
 

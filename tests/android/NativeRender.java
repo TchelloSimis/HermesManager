@@ -432,7 +432,9 @@ public class NativeRender {
         @Override public float[][] mini(float[] input){inferences++;return new float[][]{{1,2,4},{6,9,11},{9,17,20}};}
         @Override public float[][] weeklyMini(float[] input,int hours){
             assertEquals(48,hours);inferences++;
-            return new float[][]{{1,2,4},{6,9,11},{9,17,20},{11,20,30},{15,25,35},{9,17,20},{9,16,19}};
+            float[][] rows = new float[175][3];
+            for (int i=7;i<rows.length;i++) rows[i]=new float[]{0,(i-6)*.4f,i-6};
+            return rows;
         }
     }
     void checkWorker()throws Exception {
@@ -445,6 +447,7 @@ public class NativeRender {
         }finally{fake.release.countDown();}
         a.worker.submit(()->{}).get(12,java.util.concurrent.TimeUnit.SECONDS);settle();
         assertFalse(a.busy);assertEquals(1,fake.inferences);assertNotNull(a.forecast);
+        assertTrue(a.forecast.hourly);assertEquals(48,a.forecast.sources.size());
         Projection held=a.forecast;int before=fake.loads;
         a.syncWorker();a.worker.submit(()->{}).get(12,java.util.concurrent.TimeUnit.SECONDS);settle();
         assertEquals(2,fake.syncs);assertEquals(before,fake.loads);assertEquals(1,fake.inferences);

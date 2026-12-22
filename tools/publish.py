@@ -10,7 +10,7 @@ from bundle import version
 
 REPO = 'TchelloSimis/HermesManager'
 SIGNER = 'a6dddb981d8f9d6eb20cd775e69498ce6cab603ea7d43bac7b46c99eb635b0fe'
-MINI = 'c6490685655d25874c7e69b9a4a09cf228e23d615bf4661e78ce355c63ff2927'
+MINI = '271f12a8b614293404b7a936ab56a9658c352966a0c13eac15f936cf68930cd7'
 
 
 def check(ok, reason):

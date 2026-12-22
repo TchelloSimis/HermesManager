@@ -22,7 +22,7 @@ object WeeklyBlend {
     @JvmStatic fun weights(p: Pace, rows: List<Row>, epoch: Long, provider: String, now: Long): Map<Int, Weight> {
         if (epoch <= 0 || provider !in listOf("codex", "anthropic")) return emptyMap()
         val cutoff = minOf(now, p.t)
-        val hours = Projection.horizons()
+        val hours = Projection.scoredHours()
         val scores = mutableMapOf<Int, Weight>()
         val until = mutableMapOf<Int, Long>()
         for (row in rows.sortedBy { it.t }) {

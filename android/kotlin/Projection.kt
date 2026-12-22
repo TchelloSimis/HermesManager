@@ -17,15 +17,19 @@ class Projection private constructor(p: Pace) {
     @JvmField var riskAt = 0L
     @JvmField var centralAt = 0L
     @JvmField var earlyShape = false
+    @JvmField var hourly = false
+    @JvmField var initialBlend = false
     @JvmField val candidates = mutableMapOf<Int, WeeklyBlend.Candidates>()
     @JvmField val weights = mutableMapOf<Int, WeeklyBlend.Weight>()
     private val origin = p.t
 
     companion object {
         const val PERSONAL = "personal-v2"
-        const val MINI = "chronos-3-mini@c6490685655d2587"
+        const val MINI = "chronos-3-mini@271f12a8b6142934"
         const val PROJECTED = "projection-v2"
+        const val DENSE_ROWS = 7 + 168
         private val HOURS = intArrayOf(6, 24, 48)
+        fun scoredHours() = intArrayOf(1, 3, 6, 12, 24, 48, 72, 96)
         @JvmStatic fun horizons() = HOURS + intArrayOf(72, 96)
 
         fun combine(hours: Int, personal: DoubleArray?, mini: FloatArray?, pred: Array<DoubleArray?>, j: Int): String {
@@ -70,7 +74,9 @@ class Projection private constructor(p: Pace) {
             val f = Projection(p)
             val points = TreeMap<Long, DoubleArray>()
             val routes = TreeMap<Long, String>()
-            val direct = outputs?.takeIf { it.size == 7 }
+            val dense = outputs?.takeIf { it.size == DENSE_ROWS && it.all { row -> quantiles(row) != null } }
+            val direct = dense ?: outputs?.takeIf { it.size == 7 }
+            f.hourly = dense != null
             // Legacy callers supply only three rows. Never interpret a stray fourth row as 72 h.
             val fixed = if (direct != null) horizons() else HOURS
             val seconds = p.reset - p.t
@@ -78,6 +84,7 @@ class Projection private constructor(p: Pace) {
                 // For long leads without five intact multi-day windows, the historical
                 // comparator can still use independent days. Never seed it with Mini.
                 val days by lazy { Projection(p).apply { extend(p, p.t, DoubleArray(3), false) } }
+                val initialDays by lazy { p.windows(p.t, Pace.DAY, p.t, false).take(4) }
                 fun anchor(h: Int, duration: Long, model: DoubleArray?, index: Int) {
                     val at = p.t + duration
                     val history = if (h == 0) p.forecastDuration(duration) else p.forecast(h)?.takeIf(::valid)
@@ -90,14 +97,26 @@ class Projection private constructor(p: Pace) {
                             requireNotNull(personal)
                         }
                         personal == null -> {
-                            routes[at] = MINI
-                            model
+                            // With too few comparable windows to estimate tails, use a
+                            // weak daily prior for the centre only. Keep Mini's full range.
+                            val prior = if (dense == null) null else dailyMedian(p, initialDays, duration)
+                            if (prior == null) {
+                                routes[at] = MINI
+                                model
+                            } else {
+                                routes[at] = "$MINI+$PERSONAL:initial"
+                                f.initialBlend = true
+                                val center = .75 * model[1] + .25 * prior
+                                doubleArrayOf(minOf(model[0], center), center, maxOf(model[2], center))
+                            }
                         }
                         else -> {
                             routes[at] = "$source+$MINI"
-                            f.candidates[h] = WeeklyBlend.Candidates(personal[1], model[1])
                             val weight = learned[h] ?: WeeklyBlend.Weight(0, 0.0, 0.0)
-                            f.weights[h] = weight
+                            if (h == 0 || h in scoredHours()) {
+                                f.candidates[h] = WeeklyBlend.Candidates(personal[1], model[1])
+                                f.weights[h] = weight
+                            }
                             val share = weight.mini
                             DoubleArray(3) { personal[it] * (1 - share) + model[it] * share }
                         }
@@ -105,16 +124,25 @@ class Projection private constructor(p: Pace) {
                     points[at] = q
                     if (index in pred.indices) pred[index] = q
                 }
-                for ((i, h) in fixed.withIndex()) {
+                if (dense != null) {
+                    for (h in 1..(seconds / Pace.HOUR).toInt()) {
+                        anchor(h, h * Pace.HOUR, quantiles(dense[6 + h]), horizons().indexOf(h))
+                    }
+                } else for ((i, h) in fixed.withIndex()) {
                     val duration = h * Pace.HOUR
                     if (duration <= seconds) anchor(h, duration, quantiles(outputs?.getOrNull(i)), i)
                 }
                 if (direct != null && p.reset !in points) anchor(0, seconds, remaining(direct, seconds), 5)
             }
-            f.project(p, points, direct != null)
+            val adjusted = if (dense == null) points else monotone(points)
+            f.project(p, adjusted, direct != null)
             if (f.future.isEmpty()) return f
             val anchors = TreeMap<Long, String>()
             for ((at, raw) in points) anchors[at] = issuedSource(routes.getValue(at), raw, f.future.getValue(at))
+            if (dense != null) {
+                f.sources.putAll(anchors)
+                return f
+            }
             val checks = if (f.provisional) intArrayOf(1, 3, 6) else horizons()
             for (at in checks.map { p.t + it * Pace.HOUR } + f.future.lastKey()) {
                 if (at !in f.future) continue
@@ -127,6 +155,44 @@ class Projection private constructor(p: Pace) {
                 }
             }
             return f
+        }
+
+        private fun dailyMedian(p: Pace, days: List<Pace.Window>, duration: Long): Double? {
+            if (days.size < 2 || days.count { it.total > 0 } < 2) return null
+            val full = duration / Pace.DAY
+            val part = duration % Pace.DAY
+            val totals = DoubleArray(days.size) { i ->
+                val day = days[i]
+                val partial = (p.used.floorEntry(day.start + part)?.value ?: return null) - day.initial
+                full * day.total + partial
+            }
+            totals.sort()
+            return median(totals)
+        }
+
+        // Pool adjacent violations independently in each ordered quantile.
+        // One high estimate should not set a permanent floor for every later lead.
+        private fun monotone(points: TreeMap<Long, DoubleArray>): TreeMap<Long, DoubleArray> {
+            val rows = points.values.map { it.clone() }
+            val sums = DoubleArray(rows.size)
+            val counts = IntArray(rows.size)
+            for (q in 0..2) {
+                var top = -1
+                for (row in rows) {
+                    sums[++top] = row[q]
+                    counts[top] = 1
+                    while (top > 0 && sums[top-1] / counts[top-1] > sums[top] / counts[top]) {
+                        sums[top-1] += sums[top]
+                        counts[top-1] += counts[top]
+                        top--
+                    }
+                }
+                var i = 0
+                for (block in 0..top) repeat(counts[block]) { rows[i++][q] = sums[block] / counts[block] }
+            }
+            val result = TreeMap<Long, DoubleArray>()
+            points.keys.forEachIndexed { i, at -> result[at] = rows[i] }
+            return result
         }
 
         private const val PATHS = 201
@@ -236,6 +302,15 @@ class Projection private constructor(p: Pace) {
                     val fraction = (observed + elapsed.toDouble() / (b - a)) / (active.size + 1)
                     future[at] = DoubleArray(3) { low[it] + fraction * (high[it] - low[it]) }
                 }
+            }
+        }
+        // Hourly anchors are observed model outputs, not fabricated historical
+        // samples. Where the clock profile is absent, interpolate only inside
+        // this one hour; never count the quarters as independent predictions.
+        if (hourly && b - a <= Pace.HOUR && a + STEP !in future) {
+            for (at in a + STEP until b step STEP) {
+                val fraction = (at - a).toDouble() / (b - a)
+                future[at] = DoubleArray(3) { low[it] + fraction * (high[it] - low[it]) }
             }
         }
         future[b] = high

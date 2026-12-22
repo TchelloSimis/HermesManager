@@ -270,7 +270,11 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
             } catch (_: RuntimeException) {
                 // A failed comparison write must not suppress the forecast or its original journal.
             }
-            val issued = if (estimate.provisional) intArrayOf(1, 3, 6) else horizons
+            val issued = when {
+                estimate.hourly -> Projection.scoredHours()
+                estimate.provisional -> intArrayOf(1, 3, 6)
+                else -> horizons
+            }
             for (h in issued) {
                 coroutineContext.ensureActive()
                 val at = data.t + h * Pace.HOUR
@@ -288,7 +292,7 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
     private fun memoMini(s: Store, input: FloatArray, hours: Int? = null): Array<FloatArray> {
         memo.firstOrNull { hours == it.hours && input.contentEquals(it.input) }?.let { return it.output }
         val output = if (hours == null) s.mini(input) else s.weeklyMini(input, hours)
-        require(output.size == (if (hours == null) 3 else 7) && output.all { it.size == 3 })
+        require(output.size == (if (hours == null) 3 else Projection.DENSE_ROWS) && output.all { it.size == 3 })
         if (memo.size == 2) memo.removeFirst()
         memo.addLast(Inference(input.clone(), output, hours))
         return output

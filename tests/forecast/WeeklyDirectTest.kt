@@ -10,6 +10,27 @@ class WeeklyDirectTest {
     }
     private fun rows(vararg values: Int) = Array(values.size) { i -> FloatArray(3) { values[i].toFloat() } }
 
+    @Test fun hourlyModelUsesRealLeadsAndStopsAtRenewal() {
+        val p = series(96, 50*h + 600)
+        val dense = Array(175) { i -> FloatArray(3) { maxOf(0, i-6).toFloat() } }
+        dense[5].fill(51f); dense[6].fill(50f)
+        dense[15].fill(14f) // spike at hour 9, contradicted by later leads
+        val f = Projection.weekly(p, dense, arrayOfNulls(3))
+        check(f.future.size == 201 && f.future.lastKey() == p.reset)
+        check(f.future.values.zipWithNext().all { (a,b) -> a.indices.all { a[it] <= b[it] } })
+        check(f.future.getValue(p.t+9*h)[1] < 14)
+        check(f.sources.size == 51 && f.sources.values.all { Projection.MINI in it })
+        val active = ForecastReadiness.weekly(p, f, p.t, true, "").active
+        check(active == listOf("1 h", "3 h", "6 h", "12 h", "24 h", "48 h", "Até a renovação"))
+        check(f.sources.keys.none { it < p.reset && (it-p.t)%h != 0L })
+        check(f.future.getValue(p.t+24*h)[1] in 8.0..23.99) // personal timing changes the median
+        val before = f.future.getValue(p.t+3*h)[1]
+        dense[9].fill(3.8f)
+        val changed = Projection.weekly(p, dense, arrayOfNulls(3))
+        check(changed.future.getValue(p.t+3*h)[1] > before)
+        check(changed.future.values.all { it[0] <= it[1] && it[1] <= it[2] })
+    }
+
     @Test fun quartersFollowHistoryBeforeFiveDays() {
         val p = series(96, 100*h + 600)
         val outputs = rows(1, 16, 38, 60, 74, 80, 78)
@@ -40,7 +61,7 @@ class WeeklyDirectTest {
         val early = simulate(12, 3)
         val late = simulate(60, 3)
         check(early.future.getValue(mid)[1] > late.future.getValue(mid)[1])
-        check(early.future.lastEntry().value.contentEquals(late.future.lastEntry().value))
+        check(early.future.getValue(start + 102*h).contentEquals(late.future.getValue(start + 102*h)))
         for (days in 0..1) check(simulate(12, days).future.keys.toList() == listOf(start + 102*h))
     }
 

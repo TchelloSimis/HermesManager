@@ -124,9 +124,10 @@ internal object ForecastReadiness {
         val pending = mutableListOf<Slot>()
         val missing = mutableListOf<Int>()
         val early = projection == null || projection.provisional || future.isEmpty()
-        for (h in intArrayOf(1, 3, 6, 24, 48, 72, 96)) {
+        val leads = if (projection?.hourly == true) Projection.scoredHours() else intArrayOf(1, 3, 6, 24, 48, 72, 96)
+        for (h in leads) {
             val target = p.t + h * H
-            if (target > p.reset || (h < 6 && !early)) continue
+            if (target > p.reset || (h < 6 && !early && projection?.hourly != true)) continue
             if (target in future) active.add("$h h") else missing.add(h)
         }
         if (p.reset in future) active.add("Até a renovação") else missing.add(0)
@@ -184,6 +185,7 @@ internal object ForecastReadiness {
         val valid = (0 until 336).count { p.span(p.t - (it + 1) * H, p.t - it * H).isFinite() }
         val history = mutableListOf<Pair<String,String>>()
         if (mini) {
+            if (projection?.hourly == true) history.add("Resolução" to "Hora a hora")
             history.add("Horas válidas" to "$valid / 96 mín.")
             history.add("Horas seguidas" to "${minOf(6L, (p.t - p.begin) / H)} de 6")
         }

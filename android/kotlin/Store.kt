@@ -340,7 +340,7 @@ open class Store(ctx: Context) {
     @Throws(Exception::class)
     open fun mini(x: FloatArray): Array<FloatArray> = runMini(x, null)
 
-    /** Last two rows cover the enclosing hours at the weekly boundary. */
+    /** Seven compatibility rows followed by cumulative hourly totals, 1 through 168. */
     @Throws(Exception::class)
     open fun weeklyMini(x: FloatArray, remainingHours: Int): Array<FloatArray> {
         require(remainingHours in 1..168)
@@ -376,7 +376,7 @@ open class Store(ctx: Context) {
                                 return values
                             }
                             val q = rows("q", 3)
-                            return if (hours == null) q else q + rows("extended", 4)
+                            return if (hours == null) q else q + rows("extended", 172)
                         }
                     }
                 }

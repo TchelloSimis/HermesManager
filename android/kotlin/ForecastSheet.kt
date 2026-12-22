@@ -68,6 +68,8 @@ internal class ForecastSheet(private val a: Main) {
             // The final available interval need not reach the renewal.
             val end = future.lastKey()
             summary(target(end), Screen.interval(a, future.getValue(end)))
+            if (f.hourly) pair(details, "Previsões do modelo", "Hora a hora")
+            if (f.initialBlend) pair(details, "Peso do histórico inicial", "25%")
             if (f.earlyShape) pair(details, "Entre previsões", "Ritmo inicial · 15 min")
             if (f.provisional) {
                 pair(details, "Amostra", f.basis.removePrefix("Provisória · "))
@@ -76,7 +78,8 @@ internal class ForecastSheet(private val a: Main) {
                 if (f.sources.isNotEmpty()) pair(details, "Fonte", a.engine)
                 details.addView(a.label(f.basis, 15, a.muted), -1, -2)
             }
-            val earlier = Screen.checkpoints(p.t, a.horizons, future).headSet(end)
+            val leads = if (f.hourly) Projection.scoredHours() else a.horizons
+            val earlier = Screen.checkpoints(p.t, leads, future).headSet(end)
             if (earlier.isNotEmpty()) {
                 heading("Outros horários")
                 for (at in earlier) {

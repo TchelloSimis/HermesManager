@@ -20,6 +20,11 @@ class WeeklyDirectTest {
         check(!WeeklyBands.learn(reversal).active)
         val p = series(96, 24*h)
         val dense = Array(175) { i -> floatArrayOf(0f, maxOf(0,i-6).toFloat(), maxOf(35,i-6).toFloat()) }
+        // A flat P90 cannot fall below the untouched three-hour forecast.
+        val flat = Projection.weekly(p,dense,arrayOfNulls(3),emptyMap(),mapOf(6 to good))
+        check(flat.future.getValue(p.t+6*h)[2] == 35.0)
+        check(flat.future.getValue(p.t+24*h).contentEquals(Projection.weekly(p,dense,arrayOfNulls(3)).future.getValue(p.t+24*h)))
+        for (i in 7..174) dense[i][2] = (i-6)*5f
         val normal = Projection.weekly(p,dense,arrayOfNulls(3))
         val tuned = Projection.weekly(p,dense,arrayOfNulls(3),emptyMap(),mapOf(6 to good))
         check(tuned.raw[6]!!.contentEquals(normal.raw[6]!!))

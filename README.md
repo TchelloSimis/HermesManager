@@ -27,7 +27,7 @@ Toque no nome da métrica para mudar a ordem. A lista de 5 horas e a aba Ativida
 ### Ajustes
 
 - **Previsões** mostra os prazos já calculados e quando os demais podem começar, se a coleta continuar sem interrupções. Na semana, o Chronos-3 Mini calcula o consumo acumulado de hora em hora até a renovação. A [previsão](docs/FORECASTS.md) combina esses resultados com seu histórico quando há dias comparáveis. Os pesos se ajustam conforme o erro de cada método em cada prazo.
-- **Uso do plano** separa consumo observado e [atribuição estimada](docs/ATTRIBUTION.md). A aba **Calibração** mostra o progresso e o que impede uma estimativa, inclusive quando várias tarefas coincidem. A atividade sem estimativa permanece na lista completa de conversas.
+- **Uso do plano** ([1.7.1 em teste privado](docs/RELEASE.md)) mostra o consumo medido e as [estimativas](docs/ATTRIBUTION.md) de conversas e rotinas em listas separadas. **Sem atribuição** é o que resta do uso medido depois de descontar as estimativas completas de cada lista. A aba **Calibração** mostra o progresso e o que impede uma estimativa, inclusive quando várias tarefas coincidem. Registros sem estimativa continuam em **Atividade**.
 - **Chronos-3 Mini** executa um teste local do modelo e mostra o tempo de processamento.
 - Escolha **Sistema**, **Claro** ou **Escuro** e uma das oito opções de cor. A engrenagem sinaliza novas [versões do aplicativo](docs/UPDATES.md). Você pode desligar a busca automática em **Atualizações**.
 
@@ -41,7 +41,7 @@ Você precisa de Android 11 ou superior, um computador Linux com o Hermes e Tail
 
 A atividade funciona sem assinatura. Para acompanhar o saldo, [informe as leituras do plano](bridge/PROVIDERS.md). No Codex, a entrada é manual. No Claude, você também pode usar a `statusLine` do Claude Code.
 
-Na [versão 1.7.0](docs/RELEASE.md), o modelo calcula uma previsão para cada hora até a renovação. Entre horas, a linha e a faixa usam passos de 15 minutos. O Plano separa o fim estimado do risco com uso alto. Com histórico suficiente, o app testa correções da previsão e da faixa em ciclos posteriores antes de aplicá-las.
+Desde a versão 1.7.0, o modelo calcula uma previsão para cada hora até a renovação. Entre horas, a linha e a faixa usam passos de 15 minutos. O Plano separa o fim estimado do risco com uso alto. Com histórico suficiente, o app testa correções da previsão e da faixa em ciclos posteriores antes de aplicá-las.
 
 Já usa o app? Instale o novo APK por cima do anterior para manter o vínculo. A aba **Gateway** avisa quando a ponte precisa de [atualização](docs/UPDATES.md).
 

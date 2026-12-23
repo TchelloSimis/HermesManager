@@ -1,8 +1,10 @@
 package br.com.tchello.pace;
 
 import android.database.sqlite.SQLiteDatabase;
+import android.graphics.Bitmap;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.Collections;
 import java.util.TreeMap;
@@ -32,9 +34,128 @@ public final class PlanUseChecks {
     }
 
     private static void insert(SQLiteDatabase db, long t, String root, String origin, Double pp, Double shortPp) {
+        insert(db,t,root,"chat",origin,pp,shortPp);
+    }
+
+    private static void insert(SQLiteDatabase db, long t, String root, String kind, String origin, Double pp, Double shortPp) {
         db.execSQL("INSERT INTO ledger(t,span,a,id,k,model,origin,task,calls,inp,outp,rd,wr,reason,first_at,last_at,pp,short_pp) " +
-            "VALUES(?,'hour','fixture',?,'chat','gpt-5',?,'principal',1,20000,500,0,0,0,?,?,?,?)",
-            new Object[]{t,root,origin,t,t,pp,shortPp});
+            "VALUES(?,'hour','fixture',?,?,'gpt-5',?,'principal',1,20000,500,0,0,0,?,?,?,?)",
+            new Object[]{t,root,kind,origin,t,t,pp,shortPp});
+    }
+
+    private static void routines(Main a, long t, Capture capture) throws Exception {
+        SQLiteDatabase db = a.s.db;
+        db.execSQL("DELETE FROM ledger");
+        insert(db,t-100,"a","assinatura",2.0,0.5);
+        insert(db,t-95,"a","rotina","assinatura",6.0,3.0); // already a chat family
+        insert(db,t-80,"r","rotina","assinatura",1.0,0.5);
+        insert(db,t,"r","rotina","assinatura",2.0,1.0); // inclusive right edge
+        db.execSQL("UPDATE ledger SET task='auxiliar',actor='delegate' WHERE id='r' AND pp=2");
+        insert(db,t-70,"b","rotina","assinatura",1.0,1.0);
+        insert(db,t-65,"b","rotina","assinatura",null,null);
+        insert(db,t-60,"c","rotina","outro provedor",2.0,1.0);
+        insert(db,t-300,"base","rotina","assinatura",5.0,2.0);
+        insert(db,t+1,"later","rotina","assinatura",5.0,2.0);
+        a.p = new Pace();
+        a.p.add(t-300,20,t+3600);
+        a.p.add(t,30,t+3600);
+        TreeMap<Long,Double> history = new TreeMap<>();
+        history.put(t-300,90.0); history.put(t,86.0);
+        a.five = new FiveHour.Result(t,t+1800,86,false,"",history,new TreeMap<>(),Collections.emptySet());
+        View v = sheet(a);
+        value(v,"plan-rest","5%");
+        value(v,"plan-before","20%");
+        value(v,"plan-observed","10%");
+        value(v,"plan-assigned","2%");
+        value(v,"plan-routines","3%");
+        value(v,"plan-count","1 de 1");
+        value(v,"plan-share","2%");
+        value(v,"plan-routine-count","1 de 4");
+        value(v,"plan-routine-share","3%");
+        value(v,"plan-routine-missing","3");
+        assertNull(v.findViewWithTag("plan-missing"));
+        String text = words(v);
+        assertTrue(text.contains("Bot Chat") && text.contains("Rotinas"));
+        assertFalse(text.contains("Oculto") || text.contains("Externo"));
+        NativeRender.settle();
+        capture.write(v,"plan-routines");
+        Bitmap bar = NativeRender.draw(v.findViewWithTag("plan-bar"));
+        try {
+            int w=bar.getWidth(), y=bar.getHeight()/2;
+            assertEquals(a.fg, bar.getPixel(w/10,y));
+            assertEquals(a.accent, bar.getPixel(3*w/10,y));
+            assertEquals(Screen.blend(a.soft,a.fg,.43f), bar.getPixel(3*w/4,y));
+        } finally { bar.recycle(); }
+        ScrollView scroll = (ScrollView)v.findViewWithTag("plan-use").getParent();
+        if (scroll.canScrollVertically(1)) {
+            scroll.scrollTo(0,scroll.getChildAt(0).getHeight());
+            NativeRender.settle();
+            View last = v.findViewWithTag("plan-routine-missing");
+            android.graphics.Rect visible = new android.graphics.Rect();
+            assertTrue(last.getLocalVisibleRect(visible));
+            assertEquals(last.getHeight(),visible.height());
+            assertTrue(scroll.getChildAt(0).getRight() <= scroll.getWidth()-scroll.getVerticalScrollbarWidth());
+            capture.write(v,"plan-routines-end");
+            scroll.scrollTo(0,0);
+        }
+        assertTrue(v.findViewWithTag("plan-short").performClick());
+        value(v,"plan-before","10%");
+        value(v,"plan-observed","4%");
+        value(v,"plan-assigned","0,5%");
+        value(v,"plan-routines","1,5%");
+        value(v,"plan-rest","2%");
+        a.dialog.dismiss();
+
+        db.execSQL("UPDATE ledger SET short_pp=NULL WHERE actor='delegate'");
+        v = sheet(a);
+        value(v,"plan-routines","3%");
+        assertTrue(v.findViewWithTag("plan-short").performClick());
+        value(v,"plan-routines","—");
+        value(v,"plan-rest","3,5%");
+        assertNull(v.findViewWithTag("plan-routine-share"));
+        a.dialog.dismiss();
+
+        a.p = new Pace();
+        a.p.add(t-300,20,t+3600);
+        a.p.add(t,24,t+3600);
+        v = sheet(a);
+        assertNull(v.findViewWithTag("plan-bar"));
+        assertNull(v.findViewWithTag("plan-rest"));
+        assertTrue(words(v).contains("Estimativas acima da leitura"));
+        a.dialog.dismiss();
+        db.execSQL("DELETE FROM ledger WHERE id!='r'");
+        v = sheet(a);
+        value(v,"plan-assigned","—");
+        value(v,"plan-routines","3%");
+        value(v,"plan-rest","1%");
+        value(v,"plan-count","Sem registros");
+        a.dialog.dismiss();
+        db.execSQL("UPDATE ledger SET pp=0");
+        v = sheet(a);
+        value(v,"plan-routines","0%");
+        value(v,"plan-rest","4%");
+        a.dialog.dismiss();
+        db.execSQL("DELETE FROM ledger");
+        db.execSQL("DELETE FROM detail");
+        v = sheet(a);
+        value(v,"plan-assigned","—");
+        value(v,"plan-routines","—");
+        value(v,"plan-rest","4%");
+        assertNull(v.findViewWithTag("plan-routine-count"));
+        a.dialog.dismiss();
+
+        // Only a short window, with a single reading. No weekly fallback.
+        a.p = new Pace();
+        history.remove(t-300);
+        insert(db,t,"r","rotina","assinatura",3.0,1.0);
+        v = sheet(a);
+        assertTrue(words(v).contains("Uma leitura"));
+        value(v,"plan-before","14%");
+        value(v,"plan-routines","—");
+        assertNull(v.findViewWithTag("plan-rest"));
+        assertNull(v.findViewWithTag("plan-bar"));
+        a.dialog.dismiss();
+        a.five = null;
     }
 
     public static void check(Main a) {
@@ -188,6 +309,7 @@ public final class PlanUseChecks {
             assertNull(v.findViewWithTag("plan-bar"));
             assertNull(v.findViewWithTag("plan-rest"));
             a.dialog.dismiss();
+            routines(a,t,capture);
             a.p = new Pace();
             a.p.add(t,31,t+3600);
             v = sheet(a);

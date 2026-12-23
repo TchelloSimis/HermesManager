@@ -163,6 +163,9 @@ object ActivityRows {
             where = " FROM $source WHERE $match$kind"
         }
 
+        // Same interval and schema check as the chat list, especially on 5 h.
+        internal fun routines() = SetOfRows(source, from, to, 2, preview, false, shortWindow, shareColumn != null)
+
         fun hour(index: Int): SetOfRows {
             val at = from + index * 3600L
             return SetOfRows(source, at, minOf(at + 3600, to), filter, false, true, shortWindow, shareColumn != null)

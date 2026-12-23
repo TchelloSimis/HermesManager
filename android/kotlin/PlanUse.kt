@@ -7,7 +7,7 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** Plan readings and the subset explained by complete conversation estimates. */
+/** Plan readings and the subsets explained by complete chat and routine estimates. */
 object PlanUse {
     private data class Window(val first: Long, val at: Long, val before: Double, val observed: Double)
 
@@ -45,10 +45,10 @@ object PlanUse {
             val window = if (short) five(a) else week(a)
             if (window == null) page.addView(a.label("Sem leitura atual", 16, a.muted), -1, -2)
             else if (training) calibration(a, page, short)
-            else conversations(a, page, window, short)
+            else breakdown(a, page, window, short)
         }
         PaceUI.gap(a, body, 12)
-        body.addView(tabs(a, "Por conversa", "Calibração", "plan-conversations", "plan-calibration") {
+        body.addView(tabs(a, "Estimativas", "Calibração", "plan-conversations", "plan-calibration") {
             training = it
             draw()
         }, -1, -2)
@@ -63,6 +63,7 @@ object PlanUse {
         body.addView(page, -1, -2)
         draw()
         PaceUI.sheet(a, "Uso do plano", body)
+        (body.parent as? android.widget.ScrollView)?.scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
         // The plan behind a modal waits for dismissal before refreshing. Retire
         // this sheet's readings and progress at the actual window boundary too.
         val deadlines = listOfNotNull(week(a)?.let { a.p.reset }, five(a)?.let { a.five?.reset }).distinct().sorted()
@@ -122,29 +123,50 @@ object PlanUse {
         }
     }
 
-    private fun conversations(a: Main, page: LinearLayout, w: Window, short: Boolean) {
-        // Include all origins in the denominator. SetOfRows rejects the entire root
-        // if any participant is missing its share or is not on this subscription.
-        val set = if (short) ActivityRows.Selection.shortWindow(a, w.first, w.at + 1).period
-            else ActivityRows.SetOfRows(ActivityRows.accounting(a.s.db), w.first, w.at + 1, 0, true)
+    private class Ranking(val set: ActivityRows.SetOfRows) {
         val estimated = mutableListOf<ActivityRows.Row>()
         var total = 0
-        if (set.source.isNotEmpty()) {
-            a.s.db.rawQuery(set.rank(ActivityRows.WEEKLY, 0, -1), set.args).use { c ->
-                total = c.count
-                // Known shares sort first. Never fetch titles for unestimated rows.
-                while (c.moveToNext() && !c.isNull(24)) {
+        val share: Double? get() = if (estimated.isEmpty()) null else estimated.sumOf { it.pp }
+    }
+
+    private fun breakdown(a: Main, page: LinearLayout, w: Window, short: Boolean) {
+        val set = if (short) ActivityRows.Selection.shortWindow(a, w.first, w.at + 1).period
+            else ActivityRows.SetOfRows(ActivityRows.accounting(a.s.db), w.first, w.at + 1, 0, true)
+        // A family belongs to its root, not to the task or actor of a delegate.
+        // Prefer the chat if the same profile/root also appears as a routine.
+        val seen = HashSet<Pair<String, String>>()
+        fun ranking(rows: ActivityRows.SetOfRows): Ranking {
+            val result = Ranking(rows)
+            if (rows.source.isEmpty()) return result
+            a.s.db.rawQuery(rows.rank(ActivityRows.WEEKLY, 0, -1), rows.args).use { c ->
+                while (c.moveToNext()) {
+                    val root = c.getString(0) to c.getString(1)
+                    if (!seen.add(root)) continue
+                    result.total++
+                    // SetOfRows rejects mixed origins and incomplete families. The
+                    // first reading is the baseline, not a measured interval.
+                    if (c.isNull(24)) continue
                     val row = ActivityRows.Row(c)
-                    if (row.first > w.first) estimated.add(row)
+                    if (row.first > w.first) result.estimated.add(row)
                 }
             }
+            return result
         }
-        val assigned = estimated.sumOf { it.pp }
-        summary(a, page, w, short, assigned, estimated.isNotEmpty())
+        val chats = ranking(set)
+        val routines = ranking(set.routines())
+        summary(a, page, w, short, chats.share, routines.share)
+        section(a, page, chats, "Conversas", "plan")
+        if (routines.total > 0) section(a, page, routines, "Rotinas", "plan-routine")
+    }
+
+    private fun section(a: Main, page: LinearLayout, ranking: Ranking, headingText: String, tag: String) {
+        val set = ranking.set
+        val estimated = ranking.estimated
+        val total = ranking.total
         PaceUI.gap(a, page, 16)
-        val heading = a.label("Conversas", 18, a.fg).apply { isAccessibilityHeading = true }
+        val heading = a.label(headingText, 18, a.fg).apply { isAccessibilityHeading = true }
         val count = if (total == 0) "Sem registros" else "${estimated.size} de $total"
-        pair(a, page, heading, count, "plan-count", a.muted)
+        pair(a, page, heading, count, "$tag-count", a.muted)
         val list = a.box(false)
         page.addView(list, -1, -2)
         fun append(from: Int) {
@@ -157,11 +179,11 @@ object PlanUse {
                 val name = if (n == 1) title else "$title · ${ActivityRows.name(row.agent)} · nº $n"
                 PaceUI.gap(a, list, 8)
                 pair(a, list, PaceUI.weight(a.label(name, 16, a.fg), 520),
-                    ActivityRows.weekly(a, row.pp), "plan-share", a.accent)
+                    ActivityRows.weekly(a, row.pp), "$tag-share", a.accent)
             }
             if (end < estimated.size) {
                 val more = ActivityRows.link(a, "Mostrar mais") {}
-                more.tag = "plan-more"
+                more.tag = "$tag-more"
                 more.setOnClickListener {
                     list.removeView(more)
                     append(end)
@@ -173,17 +195,18 @@ object PlanUse {
         if (total > estimated.size) {
             divider(a, page)
             pair(a, page, a.label("Sem estimativa", 15, a.muted), (total - estimated.size).toString(),
-                "plan-missing", a.muted)
+                "$tag-missing", a.muted)
         }
     }
 
-    private fun summary(a: Main, page: LinearLayout, w: Window, short: Boolean, assigned: Double, known: Boolean) {
+    private fun summary(a: Main, page: LinearLayout, w: Window, short: Boolean, chats: Double?, routines: Double?) {
+        val assigned = (chats ?: 0.0) + (routines ?: 0.0)
         val card = a.box(false)
         val pad = a.dp(16)
         card.setPadding(pad, pad, pad, pad)
         card.background = a.shape(a.soft, 22)
         page.addView(card, -1, -2)
-        val title = if (short) "Uso de 5 h" else "Uso semanal"
+        val title = if (short) "Uso medido · 5 h" else "Uso medido · semana"
         card.addView(PaceUI.weight(a.label(title, 16, a.fg), 560), -1, -2)
         if (w.before > 0 && w.observed.isFinite()) {
             card.addView(a.label("Desde a primeira leitura", 14, a.fg), -1, -2)
@@ -211,21 +234,31 @@ object PlanUse {
                     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
                 override fun onDraw(canvas: Canvas) {
-                    val split = (width * (assigned / observed).coerceIn(0.0, 1.0)).toFloat()
+                    fun edge(pp: Double) = (width * (pp / observed).coerceIn(0.0, 1.0)).toFloat()
+                    val split = edge(chats ?: 0.0)
+                    val end = edge(assigned)
                     val h = height.toFloat()
                     pen.color = a.fg
                     canvas.drawRoundRect(0f, 0f, split, h, h / 2, h / 2, pen)
+                    pen.color = a.accent
+                    canvas.drawRoundRect(split, 0f, end, h, h / 2, h / 2, pen)
                     pen.color = other
-                    canvas.drawRoundRect(split, 0f, width.toFloat(), h, h / 2, h / 2, pen)
+                    canvas.drawRoundRect(end, 0f, width.toFloat(), h, h / 2, h / 2, pen)
                 }
             }, -1, a.dp(10))
         }
         PaceUI.gap(a, card, 10)
-        pair(a, card, a.label(if (a.large()) "Atribuído (est.)" else "Estimado por conversa", 15, a.fg),
-            if (known) percent(assigned) else "—", "plan-assigned", dot = a.fg)
+        pair(a, card, a.label("Conversas (est.)", 15, a.fg),
+            chats?.let(::percent) ?: "—", "plan-assigned", dot = a.fg)
+        pair(a, card, a.label("Rotinas (est.)", 15, a.fg),
+            routines?.let(::percent) ?: "—", "plan-routines", dot = a.accent)
         if (canSplit) {
-            pair(a, card, a.label("Sem atribuição", 15, a.fg), percent(maxOf(0.0, observed - assigned)),
-                "plan-rest", dot = other)
+            val rest = maxOf(0.0, observed - assigned)
+            pair(a, card, a.label("Sem atribuição", 15, a.fg), percent(rest), "plan-rest", dot = other)
+            if (rest > 1e-8) {
+                PaceUI.gap(a, card, 6)
+                card.addView(a.label("Só as estimativas completas são descontadas do uso medido.", 14, a.muted), -1, -2)
+            }
         } else if (observed.isFinite()) {
             card.addView(a.label("Estimativas acima da leitura", 15, a.fg), -1, -2)
         }

@@ -1,13 +1,11 @@
-# Hermes Manager 1.7.0
+# Hermes Manager 1.7.1
 
 Bridge: 1.4.1
 
-O Chronos-3 Mini agora calcula o consumo acumulado para cada hora até a renovação. A curva usa esses valores sem arredondamento e mantém a leitura a cada 15 minutos entre eles.
+Em **Ajustes → Uso do plano**, as rotinas com estimativa completa aparecem separadas das conversas e passam a entrar na barra. **Sem atribuição** é a diferença entre o uso medido e as estimativas completas dos dois grupos. A leitura do plano não muda.
 
-Com pouco histórico, o ritmo de dias completos já pode ajustar a previsão central. A faixa continua experimental. O app separa o fim estimado do saldo do risco com uso alto e acompanha também o erro em 1, 3 e 12 horas.
-
-A faixa pode estreitar ou ampliar conforme os erros observados em cada prazo. Antes de aplicar uma correção, o app a testa em ciclos posteriores aos usados para calculá-la. Sem evidência suficiente, mantém a faixa original.
+A janela de 5 h usa apenas as próprias estimativas. Se faltarem leituras ou se a soma passar do uso medido, o app não mostra a barra nem calcula a diferença.
 
 Instale o APK por cima do anterior, sem refazer o vínculo. A atualização da ponte para 1.4.1 é necessária apenas para [adicionar aparelhos de leitura](DEVICES.md).
 
-Android 11 ou superior · `br.com.tchello.pace` · `versionCode 29` · [Instalação](SETUP.md) · [Atualizações](UPDATES.md)
+Android 11 ou superior · `br.com.tchello.pace` · `versionCode 30` · [Instalação](SETUP.md) · [Atualizações](UPDATES.md)

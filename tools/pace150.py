@@ -40,6 +40,7 @@ def adapt_bridge(text):
     lines = text.splitlines(keepends=True)
     lines[first.lineno-1:last.end_lineno] = ['from devices import authorize, controls, redeem, verify\n']
     text = ''.join(lines)
+    text = replace(text, 'import telemetry\n', 'import telemetry\nimport pace_switch\n')
     for old, new in [
         ("BRIDGE_VERSION='1.5.0'", "BRIDGE_VERSION='1.5.1'"),
         ('elif owners!=[(key,)]:raise PermissionError', 'elif owners!=[(key,)]:redeem(c,req)'),
@@ -49,7 +50,13 @@ def adapt_bridge(text):
         ("if op=='authorize-read' or (op=='status' and valid_job and admin):",
          "if op=='status' and valid_job and admin:"),
         ("            if op=='authorize-read':return authorize(c,req)\n", ''),
-        ('enabled=ENABLE,bridge_version=', 'enabled=ENABLE and controls(c,key),bridge_version='),
+        ('enabled=ENABLE,bridge_version=',
+         'enabled=ENABLE and not pace_switch.pending() and controls(c,key),bridge_version='),
+        ("    if op=='sync':\n        page=sync(req)",
+         "    if pace_switch.pending() and not (op=='sync' or (op=='status' and not job)):\n"
+         "        raise PermissionError\n    if op=='sync':\n        page=sync(req)"),
+        ('            return telemetry.summary(c)',
+         '            pace_switch.receipt(c,stamp,telemetry)\n            return telemetry.summary(c)'),
     ]:
         text = replace(text, old, new)
     return text
@@ -65,7 +72,30 @@ def adapt_installer(text, digest):
     text = replace(text, 'import bridge, gateway_activity,', 'import bridge, devices, gateway_activity,')
     text = replace(text, 'for module in (bridge, gateway_activity,', 'for module in (bridge, devices, gateway_activity,')
     text = replace(text, "return '1.4.0' if digest == PREVIOUS", "return '1.5.0' if digest == PREVIOUS")
-    return replace(text, "FILES = ('Atualizar.sh',", "FILES = ('devices.py', 'Atualizar.sh',")
+    text = replace(text, "FILES = ('Atualizar.sh',", "FILES = ('devices.py', 'pace_switch.py', 'Atualizar.sh',")
+    text = replace(text, "fields += ',TimeoutStopFailureMode", "fields += ',InvocationID,Job,SubState,TimeoutStopFailureMode")
+    text = replace(text, '    import bridge, devices,',
+                   '    global Cutover, pace_switch\n    import pace_switch\n'
+                   '    Cutover = pace_switch.Cutover\n    import bridge, devices,')
+    text = replace(text, 'for module in (bridge, devices,', 'for module in (pace_switch, bridge, devices,')
+    text = replace(text, ' for k in names}\n', ' for k in names}, pace_switch.evidence(db, names)\n')
+    # Remove the old unlink/recreate path entirely. Keep the authenticated
+    # service entry, collection loop, manifest and backup rehearsal.
+    removals = {'idle','deactivate','activate','replace_managed','reserve','prepare','recover_previous'}
+    nodes = [n for n in ast.parse(text).body if isinstance(n, ast.FunctionDef) and n.name in removals]
+    check({n.name for n in nodes} == removals and len(nodes) == len(removals))
+    lines = text.splitlines(keepends=True)
+    for node in reversed(nodes):
+        start = min([node.lineno]+[d.lineno for d in node.decorator_list])
+        del lines[start-1:node.end_lineno+2]
+    text = ''.join(lines)
+    start = text.index('    phone, counts = inspect(db, True)')
+    end = text.index('def backup(', start)
+    text = text[:start]+"    require(inspect(db, True) == before, 'Conteúdo divergente.')\n\n\n"+text[end:]
+    start = text.index("    require(args in (['instalar']")
+    end = text.index("if __name__ == '__main__':", start)
+    return text[:start]+('    b = modules()\n'
+                         '    Cutover(sys.modules[__name__], b, digest).run(args, data)\n\n\n')+text[end:]
 
 
 def read(path):
@@ -93,10 +123,19 @@ def build(source, digest, dest):
     data['bridge.py'] = adapt_bridge(data['bridge.py'].decode()).encode()
     data['entrega/ponte.py'] = adapt_installer(data['entrega/ponte.py'].decode(), digest).encode()
     data['devices.py'] = read(Path(__file__).resolve().parents[1]/'bridge/devices.py')
+    data['pace_switch.py'] = read(Path(__file__).resolve().with_name('pace_switch.py'))
+    data['devices.py'] = replace(data['devices.py'].decode(), '        import bridge\n',
+        '        import bridge, pace_switch\n        require(not pace_switch.pending())\n').encode()
     data['VERSION'] = b'1.5.1\n'
     data['Atualizar.sh'] = data['Atualizar.sh'].replace(b'1.5.0', b'1.5.1')
+    shell = data['Atualizar.sh'].decode()
+    for old, new in [('instalar|manual|executar)', 'instalar|recuperar|reverter|executar)'),
+                     ('desativar|conferir)', 'conferir)'),
+                     ('conferir | manual | desativar', 'conferir | recuperar | reverter')]:
+        shell = replace(shell, old, new)
+    data['Atualizar.sh'] = shell.encode()
     data['SHA256SUMS'] = manifest(data)
-    for name in ('bridge.py', 'devices.py', 'entrega/ponte.py'):
+    for name in ('bridge.py', 'devices.py', 'pace_switch.py', 'entrega/ponte.py'):
         compile(data[name], name, 'exec')
     dest.mkdir(mode=0o700)
     for name, raw in data.items():

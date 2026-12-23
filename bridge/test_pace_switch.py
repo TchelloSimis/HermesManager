@@ -1,4 +1,5 @@
 """Linux host checks for the adapter without any installed Pace kit or service."""
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import closing
 import errno
 import importlib.util
@@ -9,9 +10,12 @@ import socket
 import sqlite3
 import tempfile
 import time
+import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import bridge
 import telemetry
 
 spec = importlib.util.spec_from_file_location('switch_fixture',
@@ -97,3 +101,67 @@ class Switch(unittest.TestCase):
             db.execute("update jobs set status='rejected'")
             changed = sw.evidence(db,['journal','jobs'])
             self.assertTrue(all(changed[t]!=original[t] for t in original))
+
+    def test_admission_after_uncertain_stop(self):
+        # Public mirror of the legacy restart path; full private-kit HTTPS
+        # rehearsal lives in tools/check_pace150.py and needs separate input.
+        for mode in ('delete','wal'):
+            with self.subTest(mode=mode):
+                self.admission(mode)
+
+    def admission(self,mode):
+        path = self.root/(mode+'.db')
+        reached = threading.Event()
+        def writer():
+            db = sqlite3.connect(path,timeout=10)
+            db.set_trace_callback(lambda sql: reached.set() if sql.lower()=='begin immediate' else None)
+            return db
+        def require(ok, msg):
+            if not ok:
+                raise PermissionError(msg)
+        with closing(sqlite3.connect(path)) as gate:
+            self.assertEqual(gate.execute('pragma journal_mode='+mode).fetchone()[0],mode)
+            gate.execute('create table jobs(id text primary key,old text,status text,stamp integer)')
+            gate.execute('begin immediate')
+            installer = SimpleNamespace(APPS=sw.APPS,STATE=bridge.ROOT,PREVIOUS='prior',require=require)
+            switch = sw.Cutover(installer,bridge,'target')
+            info = {'MainPID':str(os.getpid()),'InvocationID':'1'*32}
+            switch.running = lambda *_:info
+            gate.execute("insert into jobs values('real','prior','waiting',0)")
+            with self.assertRaises(PermissionError):
+                switch.arm(gate,'target',True,True)
+            self.assertFalse(sw.pending())
+            gate.rollback()
+            gate.execute('begin immediate')
+            switch.arm(gate,'prior',True,True)
+            self.assertTrue(sw.pending())
+            self.assertIsNone(bridge.JOB_ID.fullmatch(sw.FENCE+switch.token))
+            with (patch.object(bridge,'database',side_effect=writer), patch.object(bridge,'ENABLE',True),
+                  patch.object(bridge,'state',return_value=('active','gateway',0)),
+                  patch.object(bridge,'dispatch') as dispatch, ThreadPoolExecutor(1) as pool):
+                future = pool.submit(bridge.restart,'during')
+                try:
+                    self.assertTrue(reached.wait(3))
+                    with self.assertRaises(FutureTimeout):
+                        future.result(.15)
+                finally:
+                    gate.rollback()  # stop failed; the waiting writer resumes
+                future.result(5)
+                self.assertTrue(sw.fenced(gate,switch.token))
+                self.assertEqual(bridge.status('during',verified=True)['job'],'rejected')
+                with self.assertRaises(PermissionError):
+                    switch.finish('prior',True,info)
+                self.assertTrue(sw.pending())
+                # Losing just the file cannot unfreeze the original API.
+                sw.PENDING.unlink()
+                bridge.restart('later')
+                dispatch.assert_not_called()
+                self.assertEqual(bridge.status('later',verified=True)['job'],'rejected')
+                gate.execute("insert into jobs values('other','prior','waiting',0)")
+                with self.assertRaises(PermissionError):
+                    switch.check_fence(gate)
+                gate.rollback()
+                gate.execute('update jobs set old=? where id=?',('foreign',sw.FENCE+switch.token))
+                with self.assertRaises(PermissionError):
+                    switch.check_fence(gate)
+                gate.rollback()

@@ -53,8 +53,14 @@ def adapt_bridge(text):
         ('enabled=ENABLE,bridge_version=',
          'enabled=ENABLE and not pace_switch.pending() and controls(c,key),bridge_version='),
         ("    if op=='sync':\n        page=sync(req)",
-         "    if pace_switch.pending() and not (op=='sync' or (op=='status' and not job)):\n"
+         "    if pace_switch.pending() and op not in ('sync','status'):\n"
          "        raise PermissionError\n    if op=='sync':\n        page=sync(req)"),
+        ("        if op=='pair':\n            c.execute('begin immediate')",
+         "        if op=='pair':\n            c.execute('begin immediate')\n"
+         "            if pace_switch.pending():raise PermissionError"),
+        ("            return authorize(c,req)\n        admin=verify(c,req)",
+         "            if pace_switch.pending():raise PermissionError\n"
+         "            return authorize(c,req)\n        admin=verify(c,req)"),
         ('            return telemetry.summary(c)',
          '            pace_switch.receipt(c,stamp,telemetry)\n            return telemetry.summary(c)'),
     ]:
@@ -126,6 +132,10 @@ def build(source, digest, dest):
     data['pace_switch.py'] = read(Path(__file__).resolve().with_name('pace_switch.py'))
     data['devices.py'] = replace(data['devices.py'].decode(), '        import bridge\n',
         '        import bridge, pace_switch\n        require(not pace_switch.pending())\n').encode()
+    data['devices.py'] = replace(data['devices.py'].decode(),
+        "        require(not c.execute(\"select 1 from sqlite_master",
+        "        import pace_switch\n        require(not pace_switch.pending())\n"
+        "        require(not c.execute(\"select 1 from sqlite_master").encode()
     data['VERSION'] = b'1.5.1\n'
     data['Atualizar.sh'] = data['Atualizar.sh'].replace(b'1.5.0', b'1.5.1')
     shell = data['Atualizar.sh'].decode()

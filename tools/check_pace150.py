@@ -5,6 +5,7 @@ its local API with newly generated test keys under a temporary HOME.
 """
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import closing
 import http.client
 import importlib.util
@@ -74,6 +75,8 @@ class Upgrade(unittest.TestCase):
         if args.wal:
             with closing(before.database()) as db:
                 self.assertEqual(db.execute('pragma journal_mode=wal').fetchone()[0], 'wal')
+        with closing(before.database()) as db:
+            self.assertEqual(db.execute('pragma journal_mode').fetchone()[0], 'wal' if args.wal else 'delete')
         before.pair('100.90.0.8', 38443)
         owner, reader, guest, extra = [ec.generate_private_key(ec.SECP256R1()) for _ in range(4)]
         first = json.loads((b.ROOT/'pair.json').read_text())
@@ -165,10 +168,14 @@ class Upgrade(unittest.TestCase):
             pid == str(os.getpid()) and release==running[0]))
         self.enterContext(patch.object(old,'state',return_value=('active','synthetic',0)))
         dispatch = self.enterContext(patch.object(old,'dispatch'))
+        self.enterContext(patch('gateway_activity.workload',return_value=0))
         old.ENABLE = True
         job = '00000000-0000-4000-8000-000000000001'
         running = [previous]
         invocation = [secrets.token_hex(16)]
+        # Simulate process lifetime independently of systemd state fields.
+        self.enterContext(patch.object(sw,'process_stamp',side_effect=lambda pid:
+            int(invocation[0],16) if running[0] else None))
         queued = [False]
         events = []
         fault = [None]
@@ -207,6 +214,7 @@ class Upgrade(unittest.TestCase):
                 if probe[0]:
                     callback, probe[0] = probe[0], None
                     callback()
+                fail('stop-active')
                 running[0] = None
                 queued[0] = False
                 fail('stop-ack')
@@ -271,7 +279,7 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(old.api(request(owner,'restart',job))['job'],'waiting')
         dispatch.assert_called_once_with()
         dispatch.reset_mock()
-        with self.assertRaises(i.Blocked):
+        with self.assertRaisesRegex(i.Blocked,'Pedido em curso ou recente'):
             install()
         self.assertFalse(events)
         with closing(b.database()) as db,db:
@@ -320,21 +328,101 @@ class Upgrade(unittest.TestCase):
                 'output_tokens integer,api_call_count integer,billing_provider text,billing_mode text,'
                 'parent_session_id text); create table messages(id integer primary key autoincrement,'
                 'session_id text,timestamp real,role text,content text);')
-        self.concurrent_stop(old,owner,reader,job,host,probe,install)
+        def reconcile():
+            self.assertTrue(sw.pending())
+            self.assertEqual(running[0],previous)
+            issued = list(events)
+            # A competing real receipt must never be mistaken for our fence.
+            with closing(b.database()) as db, db:
+                db.execute("insert into jobs values('other','x','waiting',0)")
+            with self.assertRaises(i.Blocked):
+                i.main(['recuperar'])
+            self.assertTrue(sw.pending())
+            self.assertEqual(issued, events)
+            with closing(b.database()) as db, db:
+                db.execute("delete from jobs where id='other'")
+            # Even explicit recovery cannot thaw a second uncertain stop.
+            fault[0] = 'stop-active'
+            with self.assertRaises(i.Blocked):
+                i.main(['recuperar'])
+            self.assertTrue(sw.pending())
+            self.assertEqual(running[0],previous)
+            with closing(b.database()) as db:
+                self.assertTrue(old.busy(db,int(time.time())))
+            original_invocation = invocation[0]
+            i.main(['recuperar'])
+            self.assertNotEqual(invocation[0],original_invocation)
+            restored()
+            with closing(b.database()) as db:
+                self.assertFalse(old.busy(db,int(time.time())))
+
+        # No stop if interrupted before the reservation commits.
+        record = sw.Cutover.record
+        def prepared(switch,phase,final=None):
+            record(switch,phase,final)
+            if phase == 'prepared':
+                raise KeyboardInterrupt
+        issued = list(events)
+        with patch.object(sw.Cutover,'record',prepared), self.assertRaises(KeyboardInterrupt):
+            install()
+        restored()
+        self.assertEqual(issued,events)
+        self.assertTrue(before == snapshot())
+        # Kill a real installer child at simulated stop. The original process
+        # and control-plane doubles stay in the parent, not in the child.
+        self.assertEqual(threading.active_count(),1)
+        child = os.fork()
+        if child == 0:
+            try:
+                probe[0] = lambda: os.kill(os.getpid(),signal.SIGKILL)
+                install()
+            finally:
+                os._exit(1)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(child,0)[1]),-signal.SIGKILL)
+        self.assertTrue(sw.pending())
+        self.assertEqual(old.api(request(owner,'restart',job))['job'],'rejected')
+        dispatch.assert_not_called()
+        reconcile()
+        self.assertEqual(old.api(request(owner,'restart',job))['job'],'rejected')
+        race_job = job[:-1]+'2'
+        self.concurrent_stop(old,owner,reader,race_job,host,probe,install,i,unconfirmed=True)
+        dispatch.assert_not_called()
+        reconcile()
+        self.assertEqual(old.api(request(owner,'restart',race_job))['job'],'rejected')
+        dispatch.assert_not_called()
+        # Compare the complete image including both new negative receipts.
+        before = snapshot()
+        self.concurrent_stop(old,owner,reader,job[:-1]+'3',host,probe,install,i,unconfirmed=False)
         self.assertEqual(running[0],i.release(digest))
         self.assertFalse(sw.pending())
         dispatch.assert_not_called()
         self.assertEqual(old.api(request(reader))['epoch'],b.api(request(reader))['epoch'])
-        i.main(['reverter'])
+        self.reverse_with_busy_job(i,b,owner,reader,job[:-1]+'4',events,sw,fault)
         restored()
         after = snapshot()
+        # The reconciled additional receipt is permanent too.
+        self.assertEqual(after['jobs'][-1][2],'replaced')
+        self.assertTrue(after['jobs'][-1][0] == job[:-1]+'4')
+        after['jobs'] = after['jobs'][:-1]
         for table in ('jobs','phone','history','samples'):
             self.assertTrue(before[table] == after[table],table)
         for name in ('salt','read_key','epoch'):
             self.assertTrue(dict(before['pace_meta'])[name]==dict(after['pace_meta'])[name])
-        fault[0]='no-collection'
-        with self.assertRaises(i.Blocked):
+        with patch.object(time,'time',return_value=time.time()+121):
             install()
+            i.main(['reverter'])
+            restored()
+            install()
+            with patch.object(sw.Cutover,'unlink_intent',side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                i.main(['reverter'])
+            issued = list(events)
+            self.assertTrue(sw.pending())
+            i.main(['recuperar'])
+            self.assertEqual(issued,events)
+            restored()
+            fault[0]='no-collection'
+            with self.assertRaisesRegex(i.Blocked,'Sem coleta confirmada'):
+                install()
         restored()
 
     def check_evidence(self,b,i):
@@ -354,38 +442,100 @@ class Upgrade(unittest.TestCase):
                     i.preserved(original,db)
                 db.rollback()
 
-    def concurrent_stop(self, old, owner, reader, job, host, probe, install):
+    def reverse_with_busy_job(self,i,b,owner,reader,job,events,sw,fault):
+        b = load(i.HERE/'bridge.py','active_candidate')  # service and CLI have separate globals
+        b.ENABLE = True
+        with patch.object(b,'dispatch') as dispatch, patch.object(b,'state',return_value=('active','first',0)) as state:
+            self.assertEqual(b.api(request(owner,'restart',job))['job'],'waiting')
+            dispatch.assert_called_once_with()
+            prior = list(events)
+            unit = i.UNIT.read_bytes()
+            for expected in ('waiting','replaced'):
+                with self.assertRaisesRegex(i.Blocked,'Pedido em curso ou recente'):
+                    i.main(['reverter'])
+                self.assertFalse(sw.pending())
+                self.assertTrue(i.UNIT.read_bytes() == unit)
+                self.assertEqual(events,prior)
+                reply = b.api(request(owner,'status',job))
+                self.assertEqual(reply['job'],expected)
+                self.assertTrue(reply['enabled'] and reply['busy'])
+                if expected == 'waiting':
+                    state.return_value = ('active','next',0)
+                    self.assertEqual(b.api(request(reader,'status',job))['job'],'replaced')
+            # Advance the clock, not the stored receipt. A failed stop now
+            # leaves a real marker. Status remains available during recovery.
+            with patch.object(time,'time',return_value=time.time()+121):
+                fault[0] = 'stop-active'
+                with self.assertRaises(i.Blocked) as err:
+                    i.main(['reverter'])
+                self.assertTrue(sw.pending(),str(err.exception))
+                for key in (owner,reader):
+                    reply = b.api(request(key,'status',job))
+                    self.assertEqual(reply['job'],'replaced')
+                    self.assertFalse(reply['enabled'])
+                with self.assertRaises(PermissionError):
+                    b.api(request(owner,'restart',job[:-1]+'5'))
+                i.main(['recuperar'])
+            dispatch.assert_called_once_with()
+        b.ENABLE = False
+
+    def concurrent_stop(self, old, owner, reader, job, host, probe, install, i, *, unconfirmed):
         ctx = ssl.create_default_context(cadata=(old.ROOT/'cert.pem').read_text())
         ctx.minimum_version = ssl.TLSVersion.TLSv1_3
         reached = threading.Event()
+        observed_wait = threading.Event()
         database = old.database
         def traced():
             db = database()
-            db.execute('pragma busy_timeout=120')
+            # Observe the shipped 10 s busy handler, never shorten it.
+            self.assertEqual(db.execute('pragma busy_timeout').fetchone()[0],10000)
+            self.assertEqual(db.execute('pragma journal_mode').fetchone()[0], 'wal' if args.wal else 'delete')
             db.set_trace_callback(lambda sql: reached.set() if sql.lower()=='begin immediate' else None)
             return db
-        with old.serve('127.0.0.1',0) as server, patch.object(old,'database',side_effect=traced):
+        with old.serve('127.0.0.1',0) as server, patch.object(old,'database',side_effect=traced), ThreadPoolExecutor(1) as pool:
             worker = threading.Thread(target=server.serve_forever,daemon=True)
             worker.start()
             def post(req):
                 body = json.dumps(req).encode()
-                with socket.create_connection(server.server_address,timeout=4) as raw, ctx.wrap_socket(raw,server_hostname=host) as tls:
+                with socket.create_connection(server.server_address,timeout=18) as raw, ctx.wrap_socket(raw,server_hostname=host) as tls:
                     tls.sendall(b'POST /pace HTTP/1.1\r\nHost: local\r\nConnection: close\r\nContent-Length: '+
                                 str(len(body)).encode()+b'\r\n\r\n'+body)
                     response = http.client.HTTPResponse(tls)
                     response.begin()
-                    response.read()
-                    return response.status
+                    return response.status,json.loads(response.read()).get('job')
+            futures = []
             def race():
-                self.assertEqual(post(request(reader)),200)
-                self.assertEqual(post(request(owner,'restart',job)),403)
-                self.assertTrue(reached.is_set())
+                self.assertEqual(post(request(reader))[0],200)
+                reached.clear()
+                start = time.monotonic()
+                futures.append(pool.submit(post,request(owner,'restart',job)))
+                self.assertTrue(reached.wait(3))
+                with self.assertRaises(FutureTimeout):
+                    futures[0].result(timeout=.25)
                 with closing(database()) as db:
                     self.assertIsNone(db.execute('select 1 from jobs where id=?',(job,)).fetchone())
+                    self.assertTrue(old.busy(db,int(time.time())))
+                if unconfirmed:
+                    # Leave the old HTTPS listener and its waiting writer alive.
+                    observed_wait.set()
+                    raise subprocess.TimeoutExpired('synthetic-stop',110)
+                self.assertEqual(futures[0].result(timeout=15),(403,None))
+                self.assertGreaterEqual(time.monotonic()-start,9.9)
                 server.shutdown()
             probe[0] = race
             try:
-                install()
+                if unconfirmed:
+                    with self.assertRaises(i.Blocked):
+                        install()
+                    self.assertTrue(observed_wait.is_set())  # do not mask a failed probe as a failed stop
+                    self.assertTrue(i.pace_switch.pending())
+                    self.assertEqual(futures[0].result(timeout=15),(200,'rejected'))
+                    self.assertEqual(post(request(owner,'status',job)),(200,'rejected'))
+                    self.assertEqual(post(request(reader))[0],200)
+                    with closing(database()) as db:
+                        self.assertTrue(old.busy(db,int(time.time())))
+                else:
+                    install()
                 self.assertIsNone(probe[0])
             finally:
                 server.shutdown()

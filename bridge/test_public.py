@@ -85,7 +85,7 @@ class Public(unittest.TestCase):
         self.start('codex')
         with patch.object(b, 'state', return_value=('active','test',0)):
             result=b.api(self.request('status',''))
-            self.assertEqual(result['bridge_version'], '1.4.0')
+            self.assertEqual(result['bridge_version'], '1.4.1')
             bad=self.request('status','');bad['sig']=''
             with self.assertRaises(InvalidSignature):
                 b.api(bad)

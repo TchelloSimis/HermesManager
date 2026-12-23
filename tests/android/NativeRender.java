@@ -211,26 +211,29 @@ public class NativeRender {
             .put("work_count",2).put("uptime",97800);
         a.gatewayResult(true,reply,"",a.epoch);settle();
         TextView note=a.body.findViewWithTag("bridge-update");assertNotNull(note);exposed(note);
-        assertEquals("Sua ponte não informa a versão. A mais atual é 1.4.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
+        assertEquals("Sua ponte não informa a versão. A mais atual é 1.4.1. Peça ao Hermes para atualizá-la.",note.getText().toString());
         assertFalse(note.isClickable());
-        for(Object version:new Object[]{JSONObject.NULL,"nightly","1.4.0","1.5.0",5}) {
+        a.gatewayResult(true,reply.put("enabled",false),"",a.epoch);settle();
+        assertFalse(a.canRestart());
+        reply.put("enabled",true);
+        for(Object version:new Object[]{JSONObject.NULL,"nightly","1.4.1","1.5.0",5}) {
             a.gatewayResult(true,reply.put("bridge_version",version),"",a.epoch);settle();
             assertNull(a.body.findViewWithTag("bridge-update"));
         }
         a.gatewayResult(true,reply.put("bridge_version","1.1.0"),"",a.epoch);settle();
         note=a.body.findViewWithTag("bridge-update");assertNotNull(note);exposed(note);
-        assertEquals("Sua versão da ponte é 1.1.0 e a mais atual é 1.4.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
+        assertEquals("Sua versão da ponte é 1.1.0 e a mais atual é 1.4.1. Peça ao Hermes para atualizá-la.",note.getText().toString());
         frame("bridge-update");
         a.gatewayResult(false,null,"",a.epoch);settle();assertNull(a.body.findViewWithTag("bridge-update"));
         android.content.SharedPreferences p=Releases.prefs(a);
         try {
             p.edit().putString("source",Releases.slug(a)).putLong("at",NOW).putString("bridge","1.5.0").commit();
-            a.gatewayResult(true,reply.put("bridge_version","1.4.0"),"",a.epoch);settle();
+            a.gatewayResult(true,reply.put("bridge_version","1.4.1"),"",a.epoch);settle();
             note=a.body.findViewWithTag("bridge-update");assertNotNull(note);
-            assertEquals("Sua versão da ponte é 1.4.0 e a mais atual é 1.5.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
+            assertEquals("Sua versão da ponte é 1.4.1 e a mais atual é 1.5.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
             a.gatewayResult(true,reply.put("bridge_version","v1.1.0"),"",a.epoch);settle();
             assertEquals("Sua versão da ponte é 1.1.0 e a mais atual é 1.5.0. Peça ao Hermes para atualizá-la.",Releases.bridgeNotice(a));
-            a.gatewayResult(true,reply.put("bridge_version","1.4.0"),"",a.epoch);settle();
+            a.gatewayResult(true,reply.put("bridge_version","1.4.1"),"",a.epoch);settle();
             p.edit().putLong("at",NOW-86400).commit();assertFalse(Releases.bridgeOutdated(a));
         } finally {p.edit().clear().commit();}
         a.show();settle();assertTrue(a.canRestart());assertEquals(reads,a.refreshes);assertEquals(0,a.authAttempts);

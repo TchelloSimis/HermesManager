@@ -2,7 +2,7 @@
 
 **Prefere que o Hermes faça a configuração?** [Envie este pedido ao seu agente](AGENTE.md). O fluxo abaixo é o manual.
 
-Este guia é para uma instalação **nova**. Quem já tem o aplicativo vinculado deve atualizar o APK do mesmo distribuidor sem desinstalar nem refazer o pareamento. Não aponte a nova ponte para bancos de uma ponte anterior. Use uma ponte por computador, perfil principal e celular. Não misture contas de pessoas diferentes.
+Este guia é para uma instalação **nova**. Quem já tem o aplicativo vinculado deve atualizar o APK do mesmo distribuidor sem desinstalar nem refazer o pareamento. Não aponte a nova ponte para bancos de uma ponte anterior. Use uma ponte por computador e perfil principal. Para outro celular do mesmo dono, siga [Aparelhos adicionais](DEVICES.md) em vez de repetir a instalação. Não misture contas de pessoas diferentes.
 
 ## 1. Antes de começar
 

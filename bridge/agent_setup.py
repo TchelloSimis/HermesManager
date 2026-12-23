@@ -21,7 +21,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 UNIT = 'hermes-manager.service'
 MODES = ('none', 'codex', 'anthropic')
-FILES = ('manager.py', 'bridge.py', 'telemetry.py', 'estimates.py', 'groupfit.py', 'plan.py', 'requirements.txt')
+FILES = ('manager.py', 'bridge.py', 'devices.py', 'telemetry.py', 'estimates.py', 'groupfit.py', 'plan.py', 'requirements.txt')
 
 
 class Stop(Exception):

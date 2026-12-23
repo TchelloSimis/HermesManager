@@ -1,12 +1,11 @@
 """Local Hermes Pace bridge. Configure once before starting workers."""
-import base64, hashlib, fcntl, gzip, http.server, ipaddress, json, os, re
+import hashlib, fcntl, gzip, http.server, ipaddress, json, os, re
 import secrets, sqlite3, ssl, stat, subprocess, threading, time
 from contextlib import closing
 from pathlib import Path
 import telemetry
 import estimates
-from cryptography.hazmat.primitives import hashes,serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from devices import authorize, controls, public_key, redeem, verify
 
 ROOT=HERMES_HOME=PROVIDER=None
 TITLES=ENABLE=False
@@ -200,56 +199,11 @@ def status(job,*,verified=False):
         return dict(service=active,job=row[0] if row else 'unknown',checked=now,uptime=uptime,busy=busy(c,now))
 
 
-def public_key(text):
-    pk=serialization.load_der_public_key(base64.b64decode(text,validate=True))
-    if not isinstance(pk,ec.EllipticCurvePublicKey) or not isinstance(pk.curve,ec.SECP256R1):
-        raise PermissionError
-    return pk
-
-
-def verify(c,req):
-    op,job,key=req['op'],req.get('job',''),req['key']
-    stamp,cursor=req['stamp'],req.get('cursor',0)
-    if (type(stamp) is not int or type(cursor) is not int or not isinstance(job,str)
-            or abs(time.time()-stamp)>90):raise PermissionError
-    owner=c.execute('select pk from phone').fetchall()
-    if len(owner)!=1:raise PermissionError
-    admin=key==owner[0][0]
-    if not admin:
-        if op not in ('sync','status'):raise PermissionError
-        row=c.execute("select v from pace_meta where k='read_key'").fetchone()
-        if not row or json.loads(row[0])[:2]!=[owner[0][0],key]:raise PermissionError
-    msg=f'{op}:{stamp}:{job}:{cursor}'.encode()
-    public_key(key).verify(base64.b64decode(req['sig'],validate=True),msg,ec.ECDSA(hashes.SHA256()))
-    return admin
-
-
-def authorize(c,req):
-    # The only transition is absent -> bound. A fresh signature can confirm
-    # the same binding after lost ACK, never rotate it or reopen the slot.
-    nonce,key=req['job'].split(':')
-    if not re.fullmatch('[0-9a-f]{32}',nonce) or req['cursor']!=0:raise PermissionError
-    pk=public_key(key)
-    canonical=pk.public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
-    if (base64.b64encode(canonical).decode()!=key or
-            pk.public_numbers()==public_key(req['key']).public_numbers()):raise PermissionError
-    binding=[req['key'],key,req['stamp'],[nonce]]
-    row=c.execute("select v from pace_meta where k='read_key'").fetchone()
-    if row:
-        prior=json.loads(row[0])
-        if prior[:2]!=binding[:2] or prior[2]>req['stamp']:raise PermissionError
-        if prior[2]==req['stamp']:
-            if nonce in prior[3] or len(prior[3])>=32:raise PermissionError
-            binding[3].extend(prior[3])
-    c.execute("insert or replace into pace_meta values('read_key',?)",(json.dumps(binding),))
-    return dict(authorized=True,nonce=nonce)
-
-
 START=re.compile(r'v2-start(?:-([1-9][0-9]{0,17})-([1-9][0-9]{0,17})-([a-f0-9]{32}))?')
 PART=re.compile(r'ledger-([a-f0-9]{32})-([1-9][0-9]{0,17})')
 
 
-BRIDGE_VERSION='1.4.0'
+BRIDGE_VERSION='1.4.1'
 PAGE_BYTES=10000000
 
 
@@ -416,15 +370,17 @@ def api(req,*,compressed=False):
                 token=(ROOT/'token').read_text()
                 if not token or not secrets.compare_digest(req.get('token',''),token):raise PermissionError
                 public_key(key);c.execute('insert into phone values(?)',(key,))
-            elif owners!=[(key,)]:raise PermissionError
+            elif owners!=[(key,)]:redeem(c,req)
             return {'paired':True}
         if op not in ('authorize-read','status','restart'):raise PermissionError
+        if op=='authorize-read':
+            c.execute('begin immediate')
+            return authorize(c,req)
         admin=verify(c,req)
         valid_job=JOB_ID.fullmatch(job) is not None
-        if op=='authorize-read' or (op=='status' and valid_job and admin):
+        if op=='status' and valid_job and admin:
             c.execute('begin immediate')
             if not verify(c,req):raise PermissionError
-            if op=='authorize-read':return authorize(c,req)
             # Only the owner can fence an unknown job. Reader status may
             # observe replacement of an existing, durable waiting receipt.
             c.execute("insert into jobs(id,old,status,stamp) values(?,'','rejected',?) on conflict(id) do nothing",(job,int(time.time())))
@@ -434,7 +390,7 @@ def api(req,*,compressed=False):
             restart(job,stamp=req['stamp'])
         result=status(job,verified=valid_job)
         result['bridge_version']=BRIDGE_VERSION
-        result['enabled']=ENABLE and result['service']=='active'
+        result['enabled']=ENABLE and controls(c,key) and result['service']=='active'
     return result
 
 

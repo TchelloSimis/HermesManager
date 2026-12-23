@@ -130,6 +130,21 @@ class Setup(unittest.TestCase):
         self.assertEqual(m.info()[3][1],1)
         data=post(signed(reader));self.assertEqual(data['epoch'],image['epoch']);self.assertEqual(data['pace2']['provider'],'anthropic')
         self.assertNotIn(invite['token'],self.output.getvalue())
+        # Same pinned TLS endpoint and Store.kt request sequence on a second installation.
+        import argparse
+        extra=m.devices.manage(m.b,argparse.Namespace(action='invite'),self.host)
+        guest=key();secondary=key()
+        token=json.loads(Path(extra['file']).read_text())['token']
+        self.assertTrue(post(dict(pair,key=public(guest),token=token))['paired'])
+        post(dict(pair,key=public(key()),token=token),403)
+        nonce=secrets.token_hex(16)
+        auth=signed(guest,'authorize-read',nonce+':'+public(secondary))
+        post(dict(auth,sig='invalid'),403)
+        self.assertEqual(post(auth),dict(authorized=True,nonce=nonce))
+        self.assertEqual(post(signed(secondary))['epoch'],image['epoch'])
+        m.devices.manage(m.b,argparse.Namespace(action='revoke',id=extra['id']))
+        post(signed(secondary),403)
+        self.assertEqual(post(signed(reader))['epoch'],image['epoch'])
 
 
 if __name__=='__main__':unittest.main()

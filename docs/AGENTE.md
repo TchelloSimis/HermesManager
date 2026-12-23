@@ -56,6 +56,10 @@ python3 -IB bridge/agent_setup.py check
 
 O diagnóstico usa apenas a biblioteca padrão. Não instala dependências, não cria o convite e não inicia a ponte. Verifica Python 3.11+, `venv`/`ensurepip`, OpenSSL, esquema básico de `state.db` em leitura, IPv4 do Tailscale, disponibilidade local da porta e systemd de usuário. Não busca conteúdo de mensagens. `ok` sinaliza que o comando terminou, **não** que a instalação está pronta. Para `installation=novo`, veja `checks`, `manual_ready` e `persistent_ready`. A validação completa do perfil principal ocorre durante o setup. A máquina deve usar Linux com `renameat2`, diretórios privados locais sem links e o mesmo sistema de arquivos para estado e ambiente. Não use sudo. O perfil vem de `HERMES_HOME` ou `~/.hermes`.
 
+### Aparelho adicional
+
+Não repita `apply`, `setup` nem o vínculo do principal. [Identifique a ponte e siga o fluxo de leitura](DEVICES.md). A troca de versão e a emissão de convite são autorizações diferentes. Nunca leia nem transfira o arquivo do convite.
+
 ### Aplicar após a resposta do proprietário
 
 Exemplo: **apenas atividade, sem títulos, só nesta sessão**. Execute `serve` só quando `next=serve`; mantenha esse processo em terminal acompanhado e verifique `status` em outro. Para encerrar, Ctrl+C no terminal correspondente. Para retomar, use `serve` com autorização, não recrie o estado.

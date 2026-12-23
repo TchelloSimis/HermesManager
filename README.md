@@ -33,11 +33,13 @@ Toque no nome da métrica para mudar a ordem. A lista de 5 horas e a aba Ativida
 
 ## Primeira instalação
 
-Você precisa de Android 11 ou superior, um computador Linux com o Hermes e Tailscale nos dois dispositivos. A ponte roda no computador. Restrinja o acesso a ela ao seu celular.
+Você precisa de Android 11 ou superior, um computador Linux com o Hermes e Tailscale nos dois dispositivos. A ponte roda no computador. Restrinja o acesso a ela aos seus aparelhos autorizados.
 
 1. Instale o APK e toque em **Copiar pedido para o Hermes**.
 2. Cole o [pedido](docs/AGENTE.md) na conversa com o Hermes do computador. Escolha o modo de uso e aprove a instalação da ponte.
 3. Transfira o `pair.json` em privado para o celular. Toque em **Escolher arquivo de vínculo**, selecione o arquivo e sincronize. Apague a cópia depois. **Nunca envie esse arquivo pelo chat.**
+
+**Já tem um celular vinculado?** [Adicione outro em modo de leitura](docs/DEVICES.md) sem refazer o vínculo do principal. Cada aparelho usa suas próprias chaves.
 
 A atividade funciona sem assinatura. Para acompanhar o saldo, [informe as leituras do plano](bridge/PROVIDERS.md). No Codex, a entrada é manual. No Claude, você também pode usar a `statusLine` do Claude Code.
 

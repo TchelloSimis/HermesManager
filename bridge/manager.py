@@ -19,6 +19,7 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import bridge as b
+import devices
 import telemetry as t
 
 PORT = 38443
@@ -102,7 +103,7 @@ def prepare(state, home, host, provider, titles):
     print('Inicie serve antes de abrir o convite. Nunca copie a pasta inteira.')
 
 
-def open_config(state):
+def open_config(state, *, check_source=True):
     b.private(state, True)
     for name in ('manager.json','key.pem','cert.pem','pace.db'):
         b.private(state/name)
@@ -111,7 +112,8 @@ def open_config(state):
          cfg['provider'] in MODES and type(cfg['titles']) is bool and Path(cfg['home']).is_absolute(), 'Configuração inválida.')
     host = address(cfg['host'])
     home = absolute(cfg['home'])
-    source(home)
+    if check_source:
+        source(home)
     b.configure(state,home,cfg['provider'],cfg['titles'])
     return host,cfg['provider'],cfg['titles']
 
@@ -250,11 +252,15 @@ def main(argv=None):
     cmd.add_parser('report',help='Estado agregado e verificação TLS em JSON')
     s=cmd.add_parser('serve',help='Servir o vínculo existente em primeiro plano')
     s.add_argument('--allow-restart',action='store_true',help='Permitir reload do Gateway pelo proprietário autenticado')
+    devices.commands(cmd)
     args=p.parse_args(argv)
     need(os.geteuid()!=0,'Não use sudo.')
     state=absolute(args.state)
     if args.action=='setup':
         prepare(state,absolute(args.hermes_home),args.host or local_ip(),args.provider,args.titles)
+    elif args.action in ('invite','revoke','devices'):
+        host,_,_=open_config(state, check_source=False)
+        print(json.dumps(devices.manage(b,args,host)))
     elif args.action=='doctor':doctor(state)
     elif args.action=='report':print(json.dumps(report(state)))
     else:

@@ -1,4 +1,4 @@
-# Hermes Manager · atualização da ponte 1.5.6
+# Hermes Manager · atualização da ponte 1.5.7
 
 Instale o APK do Hermes Manager por cima do Hermes Pace, sem desinstalar nem gerar convite. O vínculo e o início da série continuam os mesmos. Capturas de tela e a prévia em Recentes podem exibir nomes e saldos. Subagentes entram na conversa de origem quando o vínculo é confirmado. A ponte recupera o título salvo da conversa ativa mesmo se ela começou antes da coleta, sem importar o consumo anterior.
 

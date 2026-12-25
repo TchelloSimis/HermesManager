@@ -119,6 +119,7 @@ class Segment:
         self.renewed = False
         self.prefix = None
         self.delayed = False
+        self.recovered_gap = False
         self.active_ticks = self.moved = self.predicted = 0
         self.lower = self.upper = 0.
         self.fresh = []
@@ -169,6 +170,7 @@ class Segment:
         at,y,p,n,lo,hi,seed=self.prefix
         s=Segment(self.start,seed)
         s.renewed=True
+        s.recovered_gap=self.recovered_gap
         s.active_ticks,s.moved,s.predicted,s.lower,s.upper=n,y,p,lo,hi
         s.used=y
         for model,series in self.receipts.items():
@@ -185,7 +187,8 @@ class Segment:
         # This is not a fit, check, new seed, or transferable validation.
         if (self.renewed and self.seed_fit and self.active_ticks>=3 and
                 self.moved>=1 and self.upper-self.lower<1-1e-8 and
-                abs(self.predicted-self.moved)<=max(.5,.15*self.moved)):
+                (abs(self.predicted-self.moved)<1 if self.recovered_gap else
+                 abs(self.predicted-self.moved)<=max(.5,.15*self.moved))):
             return self.seed_fit[0]
 
     def seed(self):

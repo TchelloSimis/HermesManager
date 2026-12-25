@@ -85,6 +85,14 @@ def _entries(c,low,stamp,proof,confirmed):
         yield first,last,key,value,model,n,op
 
 
+def flat_outage(prev,cur,marks,segment):
+    start,u,r=prev; end,v,s=cur
+    return (900<end-start<=1500 and r==s and u==v and 0<u<100
+            and groupfit._valid(prev,604800) and groupfit._valid(cur,604800)
+            and not any(start<t<=end for t in marks)
+            and segment.provisional() is not None and not segment.recovered_gap)
+
+
 def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
     # Only the paired default route has the corresponding observer. No
     # dependency on another profile or the wall clock during serialization.
@@ -154,8 +162,9 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
             for item in extra:segment.add(item[:6], item[6])
     for cur in meters:
         right,used,reset=cur
+        outage=flat_outage(prev,cur,marks,segment)
         valid=(groupfit._valid(prev,604800) and groupfit._valid(cur,604800) and
-               prev[2]==reset and prev[1]<=used and 0<right-prev[0]<=900)
+               prev[2]==reset and prev[1]<=used and (0<right-prev[0]<=900 or outage))
         tick_weight=0.
         while event and event[0]<=right:
             end,kind,receipt,model,inp,out,hit,wr,reason,total,lost,available,sid,aux,profile=event
@@ -164,13 +173,18 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
             x=vector(model,inp,out,hit,wr,reason)
             if (not x or kind not in ('post_api_request','post_auxiliary_call') or not receipt
                     or receipt in seen or lost!=0 or total!=sum(x) or type(available) is not int
-                    or available>stamp or not -1<=available-end<=900):
+                    or available>stamp or not (-1<=available-end<=900 or (outage and 900<available-end and available<=right))):
                 trial.bad=True; continue
             seen.add(receipt)
             trial.accumulate(x)
             if segment.renewed and segment.seed_fit:
                 tick_weight+=weighted.weights(model,x)[segment.seed_fit[0]]
             segment.observe(model,x,end,receipt,(profile,sid,kind,aux))
+        if outage and not trial.bad:
+            segment.recovered_gap=True
+            segment.lower=segment.upper=segment.predicted-segment.moved
+            segment.delayed=True
+            trial.outage=True
         if valid and not trial.bad:segment.meter(tick_weight,used-prev[1],right)
         while job and job[1]<=right:
             if valid:
@@ -187,7 +201,7 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
             prior_seed=segment.seed()
             if prev[0]>trial.left and groupfit._valid(prev,604800):
                 finish_block(prev,partial=True)
-                results.update(trial.evaluate(prev,partial=True))
+                if not trial.outage:results.update(trial.evaluate(prev,partial=True))
             settle(prev[1])
             renewal=(reset!=prev[2] and 0<right-prev[0]<=900 and
                      groupfit._valid(prev,604800) and groupfit._valid(cur,604800) and
@@ -205,13 +219,16 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
             extra.clear()
             trial=begin(cur)
         elif right-trial.left>=7200:
-            finish_block(cur)
+            # The gap contributes no validation or training. Restart the
+            # primary at a real endpoint; the supplemental slope stays frozen.
+            finish_block(cur,partial=segment.recovered_gap)
             extra.clear()
-            results.update(trial.finish(cur))
+            if trial.outage:trial=begin(cur)
+            else:results.update(trial.finish(cur))
         prev=cur
     if prev[0]>trial.left and groupfit._valid(prev,604800):
         finish_block(prev,partial=True)
-        results.update(trial.evaluate(prev,partial=True))
+        if not trial.outage:results.update(trial.evaluate(prev,partial=True))
     recovered=settle(prev[1])
     if groupfit._valid(prev,604800) and prev[2]>stamp:
         report=recovered or trial.report()
@@ -225,6 +242,7 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
 class Experiment:
     def __init__(self,point,history,diagnostic):
         self.left,self.base,_=point
+        self.outage=False
         self.diagnostic=diagnostic
         self.prior=[(x,y) for t,x,y in history if self.left-604800<=t<=self.left]
         self.history=history

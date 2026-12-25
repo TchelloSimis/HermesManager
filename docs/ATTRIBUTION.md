@@ -2,7 +2,7 @@
 
 Em **Ajustes → Uso do plano**, a barra separa conversas e rotinas. Cada grupo entra uma só vez, junto com suas delegações. **Sem atribuição** é a diferença entre o uso observado e a soma das estimativas completas das duas listas, antes do arredondamento. Se a soma ultrapassa a leitura, o app omite a barra e a diferença em vez de exibir um valor negativo. A janela de 5 h não reutiliza percentuais semanais.
 
-Uma leitura mede o **uso da conta**. Ela não identifica a conversa que consumiu a franquia. Um ponto percentual (pp) aqui significa 1% do limite da janela indicada. As parcelas são estimativas verificadas contra a leitura posterior, não medições de cobrança. Ausência significa **sem estimativa**, nunca zero. Se faltam parcelas de uma conversa, o app não exibe uma soma incompleta como o percentual dela. Os contadores continuam disponíveis.
+Uma leitura mede o **uso da conta**. Ela não identifica a conversa que consumiu a franquia. Um ponto percentual (pp) aqui significa 1% do limite da janela indicada. As parcelas são estimativas verificadas contra a leitura posterior, não medições de cobrança. Ausência significa **sem estimativa**, nunca zero. Em **Atividade → Conversas**, a lista, o detalhe, os modelos, os subagentes e o subtotal do filtro mostram **até HH:mm** quando só faltam registros posteriores à última leitura. Se há lacunas até essa leitura, a soma conhecida aparece como **parcial**. Nenhum desses subtotais substitui uma estimativa completa em **Uso do plano**. Os contadores continuam disponíveis.
 
 ## Contrato da ponte
 

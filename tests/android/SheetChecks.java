@@ -117,7 +117,7 @@ final class SheetChecks {
     private static Row root(Main a, SetOfRows set) {
         String[] args = java.util.Arrays.copyOf(set.args, set.args.length+1);
         args[args.length-1] = ROOT;
-        try (Cursor c = a.s.db.rawQuery(set.select()+set.where+" AND id=? GROUP BY "+set.group, args)) {
+        try (Cursor c = a.s.db.rawQuery(set.select(a.p.t)+set.where+" AND id=? GROUP BY "+set.group, args)) {
             assertTrue(c.moveToFirst());
             return new Row(c);
         }
@@ -369,8 +369,14 @@ final class SheetChecks {
         closeSheet(a);
         db.execSQL("UPDATE ledger SET pp=NULL,actor=NULL,rd=NULL WHERE actor=?", new Object[]{TWO});
         s = open(a, day);
-        assertTrue(words(s).contains("Uso semanal estimado\nIndisponível") && !words(s).contains("%"));
-        assertTrue(words(s).contains("Autoria desconhecida"));
+        String subtotal = weekly(a,.75) + " parcial\n";
+        assertEquals(subtotal, words(s.findViewWithTag("session-amount")));
+        assertTrue(Double.isNaN(root(a,day).pp));
+        assertTrue(words(s).contains("Autoria desconhecida\nSem dados"));
+        assertTrue(words(s).contains("Subagente 1\n" + weekly(a,.5)));
+        press(s.findViewWithTag("session-models"));
+        assertTrue(words(s).contains("modelo-mini\n" + weekly(a,.25) + " parcial"));
+        press(s.findViewWithTag("session-actors"));
         press(s.findViewWithTag("session-metric"));
         press(s.findViewWithTag("session-metric-3"));
         assertTrue(words(s).contains("Cache lido · parcial") && words(s).contains("Autoria desconhecida\nSem dados"));
@@ -378,6 +384,10 @@ final class SheetChecks {
         assertTrue(s.findViewWithTag("session-metric").getContentDescription().toString().contains("3 de 4 intervalos"));
         press(s.findViewWithTag("session-metric"));
         press(s.findViewWithTag("session-metric-7"));
+        assertEquals(subtotal, words(s.findViewWithTag("session-amount")));
+        closeSheet(a);
+        db.execSQL("UPDATE ledger SET pp=NULL WHERE id=?", new Object[]{ROOT});
+        s = open(a, day);
         assertTrue(words(s).contains("Indisponível") && !words(s).contains("%"));
         closeSheet(a);
         a.metric = 2;

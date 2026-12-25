@@ -13,7 +13,7 @@ if __name__!='__main__' or sys.argv[1:]!=['collect']:
 HOME=Path.home()
 ROOT=HOME/'.local/state/hermes-pace'
 LOG=HOME/'Desktop/Codex Auto Reset.log'
-BRIDGE_VERSION='1.5.6'
+BRIDGE_VERSION='1.5.7'
 UNIT='hermes-gateway.service'
 lock=threading.RLock()
 

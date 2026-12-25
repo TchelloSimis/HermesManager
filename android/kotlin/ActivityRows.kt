@@ -171,14 +171,14 @@ object ActivityRows {
             return SetOfRows(source, at, minOf(at + 3600, to), filter, false, true, shortWindow, shareColumn != null)
         }
 
-        fun hoursSql(): String {
+        @JvmOverloads fun hoursSql(cutoff: Long = 0): String {
             // Unplaceable intervals count towards the day, never an individual bar.
             val slot = "($first-$from)/3600"
             val bucket = if (ledger) "CASE WHEN span='hour' AND t>0 AND $slot=(last_at-$from)/3600 THEN $slot ELSE -1 END" else slot
-            return "${select()},$bucket AS slot$where GROUP BY slot"
+            return "${select(cutoff)},$bucket AS slot$where GROUP BY slot"
         }
 
-        fun select() = buildString {
+        @JvmOverloads fun select(cutoff: Long = 0) = buildString {
             append("SELECT min(a),min(id),min(k),min($model),min($first),max($last),count(*)")
             for (field in FIELDS) {
                 val x = if (!events) field else if (field == "calls") "n" else "NULL"
@@ -194,6 +194,13 @@ object ActivityRows {
                 append(" AND $x BETWEEN 0 AND 100 THEN 1 ELSE 0 END)=1 AND sum($x)<=100 THEN sum($x) END")
             } else append(",NULL")
             append(if (events) ",NULL AS api_usd" else ",${ApiCost.aggregate} AS api_usd")
+            // Display only. Keep column 24 strict for sorting, charts and reconciliation.
+            if (ledger && !shortWindow && filter == 0 && cutoff > 0) {
+                val known = knownWeekly(cutoff)
+                val pending = "origin='assinatura' AND pp IS NULL AND last_at>$cutoff"
+                append(",sum(CASE WHEN $known THEN pp END)")
+                append(",min(CASE WHEN ($known) OR ($pending) THEN $cutoff ELSE 0 END)")
+            } else append(",NULL,0")
         }
 
         fun rowMatch() = when (filter) {
@@ -208,14 +215,14 @@ object ActivityRows {
             else -> args + arrayOf(row.agent, row.id, row.kind)
         }
 
-        fun rank(metric: Int, offset: Int, limit: Int): String {
+        @JvmOverloads fun rank(metric: Int, offset: Int, limit: Int, cutoff: Long = 0): String {
             val order = when {
                 events -> 8
                 metric == WEEKLY -> 25
                 metric == API_COST -> 26
                 else -> 8 + metric * 2
             }
-            return "${select()}$where GROUP BY $group ORDER BY $order DESC,8 DESC,6 DESC,1,2,3,4 LIMIT $limit OFFSET $offset"
+            return "${select(cutoff)}$where GROUP BY $group ORDER BY $order DESC,8 DESC,6 DESC,1,2,3,4 LIMIT $limit OFFSET $offset"
         }
     }
 
@@ -237,6 +244,12 @@ object ActivityRows {
         @JvmField val pp = if (c.isNull(24)) Double.NaN else c.getDouble(24)
 
         @JvmField val usd = if (c.isNull(25)) Double.NaN else c.getDouble(25)
+
+        val subtotal = if (c.isNull(26)) Double.NaN else c.getDouble(26).takeIf { it in 0.0..100.0 } ?: Double.NaN
+        val partialShare get() = !pp.isFinite() && subtotal.isFinite()
+        private val coveredUntil = c.getLong(27)
+        fun subtotalLabel(a: Main) = weekly(a, subtotal) +
+            if (coveredUntil > 0) " até ${a.date(coveredUntil, "HH:mm")}" else " parcial"
 
         fun metric(chosen: Int): Int {
             if (chosen in 0 until EVENTS) return chosen
@@ -280,7 +293,7 @@ object ActivityRows {
 
     @JvmStatic fun totals(a: Main, set: SetOfRows): Row? {
         if (set.source.isEmpty()) return null
-        return a.s.db.rawQuery(set.select() + set.where, set.args).use { c ->
+        return a.s.db.rawQuery(set.select(a.p.t) + set.where, set.args).use { c ->
             if (c.moveToFirst() && c.getLong(6) > 0) Row(c) else null
         }
     }
@@ -328,9 +341,16 @@ object ActivityRows {
         PaceUI.sheet(a, "Ordenar por", body)
     }
 
+    private fun knownWeekly(cutoff: Long) =
+        "origin='assinatura' AND typeof(pp) IN ('integer','real') AND pp BETWEEN 0 AND 100 AND last_at<=$cutoff"
+
     @JvmStatic fun available(a: Main, set: SetOfRows): Boolean {
         if (set.shareColumn == null || set.from <= 0 || set.to == Long.MAX_VALUE || set.to <= set.from) return false
         if (!set.shortWindow && !weeklyPeriod(a.p, set)) return false
+        if (set.filter == 0 && !set.shortWindow) {
+            val sql = "SELECT 1${set.where} AND ${knownWeekly(a.p.t)} LIMIT 1"
+            return a.s.db.rawQuery(sql, set.args).use { it.moveToFirst() }
+        }
         return a.s.db.rawQuery(set.rank(WEEKLY, 0, 1), set.args).use { it.moveToFirst() && !it.isNull(24) }
     }
 
@@ -434,7 +454,7 @@ object ActivityRows {
             unit = if (shortWindow && metric == WEEKLY) "Uso de 5 h estimado" else unitName(metric)
             hours = arrayOfNulls(if (!preview && a.scope == Screen.DAY) ((until - from + 3599) / 3600).toInt() else 0)
             if (hours.isNotEmpty() && total != null) {
-                a.s.db.rawQuery(period.hoursSql(), period.args).use { c ->
+                a.s.db.rawQuery(period.hoursSql(a.p.t), period.args).use { c ->
                     while (c.moveToNext()) {
                         val slot = c.getInt(c.getColumnIndexOrThrow("slot"))
                         if (slot !in hours.indices) {
@@ -462,6 +482,7 @@ object ActivityRows {
         }
 
         fun value(a: Main, r: Row?, shortForm: Boolean): String = when {
+            metric == WEEKLY && shares && r?.partialShare == true -> r.subtotalLabel(a)
             r == null || !amount(r).isFinite() -> "—"
             metric == WEEKLY -> weekly(a, r.pp)
             metric == API_COST -> ApiCost.usd(r.usd)
@@ -469,6 +490,7 @@ object ActivityRows {
         }
 
         fun description(a: Main, r: Row?): String {
+            if (metric == WEEKLY && shares && r?.partialShare == true) return "${value(a, r, false)} · $unit"
             if (!amount(r).isFinite()) return "Sem dados · $unit"
             return value(a, r, false).removeSuffix("*") + " $unit" + if (partial(r)) ", soma parcial" else ""
         }
@@ -521,7 +543,7 @@ object ActivityRows {
         } else {
             if (percent && !s.shares) {
                 list.addView(a.label("Ainda sem estimativas para este período. Selecione outra métrica para ver os totais.", 14, a.muted), -1, -2)
-            } else if (percent && !all.pp.isFinite()) list.addView(a.label("Estimativas parciais", 14, a.muted), -1, -2)
+            } else if (percent && !all.pp.isFinite() && !all.partialShare) list.addView(a.label("Estimativas parciais", 14, a.muted), -1, -2)
             if (s.metric == API_COST && !all.usd.isFinite()) list.addView(a.label("— Sem preço ou dados suficientes", 14, a.muted), -1, -2)
             if (s.partial(all)) list.addView(a.label("* Soma parcial", 14, a.muted), -1, -2)
             render(a, list, set, s, 0, list.childCount)
@@ -614,7 +636,7 @@ object ActivityRows {
 
     @JvmStatic fun render(a: Main, list: LinearLayout, set: SetOfRows, s: Selection, offset: Int, insert: Int) {
         val limit = if (set.preview) PREVIEW else PER_PAGE
-        val sql = set.rank(s.column(), offset, if (set.preview) limit else limit + 1)
+        val sql = set.rank(s.column(), offset, if (set.preview) limit else limit + 1, a.p.t)
         a.s.db.rawQuery(sql, set.args).use { c ->
             var slot = insert
             while (c.moveToNext() && c.position < limit) {
@@ -639,23 +661,13 @@ object ActivityRows {
         item.tag = if (set.shortWindow) "short-row" else "usage-row"
         item.isScreenReaderFocusable = true
         val main = row.title(a, set)
-        // A later unfinished increment must not hide a known subtotal.
-        // Keep the strict aggregate for totals, sorting, 5 h and plan use.
-        val subtotal = if (s.metric == WEEKLY && !row.pp.isFinite() && set.ledger &&
-            !set.shortWindow && set.filter == 0 && weeklyPeriod(a.p, set) && set.to != Long.MAX_VALUE && set.from > 0) {
-            val sql = "SELECT sum(pp)" + set.where + set.rowMatch() +
-                " AND origin='assinatura' AND typeof(pp) IN ('integer','real') AND pp BETWEEN 0 AND 100 AND last_at<=?"
-            a.s.db.rawQuery(sql, set.rowArgs(row) + a.p.t.toString()).use { c ->
-                if (c.moveToFirst() && !c.isNull(0)) c.getDouble(0).takeIf { it in 0.0..100.0 } else null
-            }
-        } else null
-        val amount = if (subtotal != null) weekly(a, subtotal) + " parcial" else s.value(a, row, true)
+        val amount = s.value(a, row, true)
         val title = PaceUI.weight(a.label(main, 16, a.fg), 500)
         val number = PaceUI.weight(a.label(amount, 16, a.accent), 620)
         title.tag = "usage-title"
         number.tag = "usage-value"
         number.gravity = Gravity.END or Gravity.CENTER_VERTICAL
-        number.contentDescription = if (subtotal != null) "$amount · uso semanal estimado" else s.description(a, row)
+        number.contentDescription = s.description(a, row)
         val stacked = a.large() || number.paint.measureText(amount) > a.dp(a.width() * .35f)
         if (stacked) {
             item.addView(title, -1, -2)

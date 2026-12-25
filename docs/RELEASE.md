@@ -1,15 +1,11 @@
-# Hermes Manager 1.7.3
+# Hermes Manager 1.7.4
 
 Bridge: 1.4.1
 
-O calendário de **Atividade** reconhece a hora da renovação quando há leituras próximas de 100% e 0% com mudança de prazo. O consumo continua separado por ciclo. Lacunas reais permanecem parciais.
+Em **Atividade → Conversas**, o detalhe agora mostra o mesmo percentual semanal parcial da lista. O subtotal do filtro, os modelos e os subagentes somam só os intervalos com estimativa até a última leitura. **Até HH:mm** indica que só faltam registros posteriores à leitura. **Parcial** indica lacunas até esse horário. Sem estimativa, o app não mostra zero. A janela de 5 h e os totais que exigem atribuição completa não mudaram.
 
-Na lista de conversas, **% parcial** mostra apenas a parte já estimada quando ainda há lançamentos sem percentual. Ela não entra como valor completo nos totais. O traço continua indicando ausência de estimativa, não consumo zero.
+A ponte padrão continua na versão 1.4.1. O kit inclui também a [variante Pace 1.5.7](../pace/) para auditoria. Em um mesmo ciclo, a Pace pode manter uma estimativa provisória após uma única lacuna de mais de 15 e até 25 minutos entre leituras iguais, se já houver um ajuste válido e os registros forem conciliáveis. Não interpola leituras nem usa a lacuna para treino ou validação.
 
-A ponte pública 1.4.1 recupera o trecho final antes do teto ou da renovação quando já existe um ajuste ativo, os registros são conciliáveis e há consumo medido suficiente. Não transfere saldo entre ciclos.
+Instale o APK sobre a versão anterior, sem refazer o vínculo.
 
-O kit também inclui os [fontes e testes da variante Pace 1.5.6](../pace/) para auditoria. Ela não substitui a ponte padrão.
-
-Instale o APK sobre a versão anterior e atualize a ponte pública com o kit desta versão, sem refazer o vínculo.
-
-Android 11 ou superior · `br.com.tchello.pace` · `versionCode 32` · [Instalação](SETUP.md) · [Atualizações](UPDATES.md)
+Android 11 ou superior · `br.com.tchello.pace` · `versionCode 33` · [Instalação](SETUP.md) · [Atualizações](UPDATES.md)

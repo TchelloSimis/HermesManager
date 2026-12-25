@@ -27,7 +27,7 @@ class Private120(unittest.TestCase):
         self.assertEqual(r[0][6],'não confirmado');self.assertIsNone(r[0][16])
     def test_signed_status(self):
         f=bridge_tests.V2();self.addCleanup(f.doCleanups);f.setUp()
-        self.assertEqual(b.api(f.req('','status'))['bridge_version'],'1.5.6');f.dispatch.assert_not_called()
+        self.assertEqual(b.api(f.req('','status'))['bridge_version'],'1.5.7');f.dispatch.assert_not_called()
     def test_coarse_deadline_and_verified_reset(self):
         c=sqlite3.connect(':memory:');self.addCleanup(c.close);t.schema(c);signals_pace._schema(c)
         c.executescript("create table samples(t integer primary key,u,r);create table history(t,agent,id,kind,n);insert into pace_meta values('pace2','{}');")

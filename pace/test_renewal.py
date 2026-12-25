@@ -26,6 +26,21 @@ class Renewal(unittest.TestCase):
         s=weighted.Segment(1,(1,1.));s.renewed=True
         for w,y in [(.2,0),(.2,0),(.05,1),(.6,0),(0,1),(.95,0)]:s.meter(w,y)
         self.assertIsNone(s.provisional())
+    def test_flat_interrupt(self):
+        import pooled
+        s=weighted.Segment(1,(1,1.));s.renewed=True
+        left=(10000,3.,500000);right=(11201,3.,500000)
+        self.assertFalse(pooled.flat_outage(left,right,{},s))
+        for i in range(3):s.meter(.33,int(i==2),i+1)
+        self.assertTrue(pooled.flat_outage(left,right,{},s))
+        self.assertFalse(pooled.flat_outage(left,right,{11000},s))
+        for end in [(11501,3.,500000),(11201,4.,500000),(11201,3.,500001)]:
+            self.assertFalse(pooled.flat_outage(left,end,{},s))
+        s.recovered_gap=True
+        self.assertFalse(pooled.flat_outage(left,right,{},s))
+        s.lower=s.upper=0.;s.meter(.25,1,5)
+        self.assertEqual(s.earlier().provisional(),1)
+        s.meter(0,1,6);self.assertIsNone(s.provisional())
     def test_no_reuse(self):
         for seed,renewed in [(None,True),((0,1),False)]:
             s=weighted.Segment(1,seed);s.renewed=renewed

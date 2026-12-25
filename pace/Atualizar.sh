@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 cd -- "$(dirname -- "$0")"
 ajuda() {
-  printf '%s\n' 'Hermes Manager 1.5.6 · celular já vinculado' \
+  printf '%s\n' 'Hermes Manager 1.5.7 · celular já vinculado' \
     'Instalar ou atualizar a ponte (escolha um modo):' \
     '  bash Atualizar.sh instalar --allow-restart   # permitir reinício pelo celular' \
     '  bash Atualizar.sh instalar                   # somente consulta / retirar permissão' \

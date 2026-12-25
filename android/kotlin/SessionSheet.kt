@@ -153,7 +153,10 @@ internal class SessionSheet private constructor(
 
     private fun value(r: ActivityRows.Row, which: Int): String = when {
         !usage.value(r, which).isFinite() -> "Sem dados"
-        which == ActivityRows.WEEKLY -> estimate(r.pp)
+        which == ActivityRows.WEEKLY -> {
+            val pp = usage.value(r, which)
+            if (r.partialShare) r.subtotalLabel(a) else estimate(pp)
+        }
         which == ActivityRows.API_COST -> ApiCost.usd(r.usd)
         else -> ActivityRows.count(r.values[if (which == ActivityRows.EVENTS) 0 else which])
     }

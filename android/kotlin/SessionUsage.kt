@@ -21,6 +21,7 @@ internal class SessionUsage @JvmOverloads constructor(
     private val byActor = linkedMapOf<String?, Part>()
     private val actorColumn: String
     private val shareColumn: String
+    private val cutoff = a.p.t
     private val scope = set.where + set.rowMatch()
     private val args = set.rowArgs(row)
 
@@ -51,7 +52,7 @@ internal class SessionUsage @JvmOverloads constructor(
         // The ranking already selected the window-specific aggregate. Raw intervals
         // must use that same window, including on a pre-short_pp database.
         shareColumn = set.shareColumn?.takeIf { it in columns } ?: "NULL"
-        share = shareColumn != "NULL" && SessionSheet.validShare(row.pp, row.origins, row.origin) &&
+        share = shareColumn != "NULL" && (row.partialShare || SessionSheet.validShare(row.pp, row.origins, row.origin)) &&
             (set.shortWindow || ActivityRows.available(a, period))
         initial = rankingMetric ?: when {
             set.events -> ActivityRows.EVENTS
@@ -66,7 +67,7 @@ internal class SessionUsage @JvmOverloads constructor(
     }
 
     private fun readGroups(db: SQLiteDatabase) {
-        val select = set.select()
+        val select = set.select(cutoff)
         if (actorColumn != "NULL") {
             // Number by first appearance: a different metric may reorder but must
             // not rename participants. Null is unknown; only the empty key is root.
@@ -116,7 +117,9 @@ internal class SessionUsage @JvmOverloads constructor(
     fun value(row: ActivityRows.Row, metric: Int): Double {
         if (metric == ActivityRows.API_COST) return row.usd
         if (metric == ActivityRows.WEEKLY) {
-            return if (share && SessionSheet.validShare(row.pp, row.origins, row.origin)) row.pp else Double.NaN
+            if (!share) return Double.NaN
+            if (total.partialShare) return row.subtotal
+            return if (SessionSheet.validShare(row.pp, row.origins, row.origin)) row.pp else Double.NaN
         }
         val field = if (metric == ActivityRows.EVENTS) 0 else metric
         return if (row.known[field] == 0L) Double.NaN else row.values[field].toDouble()

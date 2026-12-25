@@ -7,7 +7,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'entrega'))
 import ponte
 
-PIN = 'd8d1e52da2e74b0da940d907ae97c6c319f35da6320070291da67fb528ce8a36'
+PIN = '892d24b1b75c469bac543f51fda5c19ec505112e8fbae38df995a56ca7862196'
 
 
 def main():

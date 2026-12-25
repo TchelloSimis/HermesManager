@@ -59,6 +59,16 @@ internal object AliasEditor {
     }
 
     fun open(a: Main, set: ActivityRows.SetOfRows, row: ActivityRows.Row, metric: Int) {
+        if (!a.open) return
+        // On recreation the list may be usable before Main can resume the editor.
+        // Reattach to its original row and receipt; never replace an unfinished edit.
+        val pending = a.reading.editor
+        if (pending != null) {
+            if (a.dialog?.window?.decorView?.findViewWithTag<View>(INPUT) != null) return
+            if (pending.key == ActivityRows.key(row.agent, row.id)) resume(a)
+            else Toast.makeText(a, "Conclua a edição do outro apelido primeiro.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val draft = Draft(set.predicate(), row, metric, a.s.epoch, a.s.planProvider,
             ActivityRows.alias(a, row.agent, row.id))
         a.reading.editor = draft

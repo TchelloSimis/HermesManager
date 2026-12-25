@@ -420,7 +420,7 @@ public class NativeRender {
     static final class HeldStore extends Store {
         final java.util.concurrent.CountDownLatch started=new java.util.concurrent.CountDownLatch(1);
         final java.util.concurrent.CountDownLatch release=new java.util.concurrent.CountDownLatch(1);
-        int syncs,inferences,loads,miniMode;
+        int syncs,inferences,loads,miniMode,aliasWrites;
         boolean incomplete;
         Pace week;
         List<long[]> brief;
@@ -429,6 +429,9 @@ public class NativeRender {
         java.util.concurrent.CountDownLatch holdMini=new java.util.concurrent.CountDownLatch(0);
         java.util.concurrent.CountDownLatch holdFive=new java.util.concurrent.CountDownLatch(0);
         HeldStore(Main m){super(m);}
+        @Override public boolean commitAlias(SharedPreferences.Editor edit){
+            aliasWrites++;return super.commitAlias(edit);
+        }
         @Override public JSONObject call(String op,String job,JSONObject pair)throws Exception {
             assertEquals("sync",op);assertNull(pair);syncs++;started.countDown();
             assertTrue(release.await(10,java.util.concurrent.TimeUnit.SECONDS));
@@ -941,6 +944,13 @@ public class NativeRender {
             return null;
         }
     }
+    private AlertDialog reopenAliasWhileSyncing(){
+        assertTrue(a.busy);assertNull(a.dialog);assertEquals(1,a.page);
+        press(rows().get(0));press(a.dialog.getWindow().getDecorView().findViewWithTag("session-more"));
+        press(a.dialog.getWindow().getDecorView().findViewWithTag("session-alias"));
+        assertTrue(a.dialog instanceof AlertDialog);assertTrue(a.dialog.isShowing());
+        return (AlertDialog)a.dialog;
+    }
     @Test public void aliasReceipt() throws Exception {
         start("320receiptlarge",false,false);a.go(1);settle();
         String key=ActivityRows.key(agent(0),id(0));
@@ -969,9 +979,29 @@ public class NativeRender {
             assertEquals("Não foi possível salvar. Tente novamente.",input.getError().toString());
             assertEquals("Oficina A",a.s.pref.getString(key,null));assertEquals(1,store.writes);
             assertTrue(editor.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+            // This time the list is interactive before automatic resumption of the editor.
+            int from=draft.isEmpty()?0:1;input.setSelection(from,draft.length());
+            a.retainTransport=true;rotateFixture();HeldStore resumed=(HeldStore)a.s;
+            try{
+                assertTrue(resumed.started.await(5,java.util.concurrent.TimeUnit.SECONDS));settle();
+                assertTrue(a.busy);assertNull(a.dialog);assertEquals("Oficina A",title(rows().get(0)));
+                press(rows().get(1));press(a.dialog.getWindow().getDecorView().findViewWithTag("session-more"));
+                android.app.Dialog other=a.dialog;press(other.getWindow().getDecorView().findViewWithTag("session-alias"));
+                assertSame(other,a.dialog);assertNull(other.getWindow().getDecorView().findViewWithTag("alias-input"));
+                other.dismiss();settle();
+                editor=reopenAliasWhileSyncing();input=(EditText)editor.getCurrentFocus();
+                assertTrue(input.hasFocus());assertEquals(draft,input.getText().toString());
+                assertEquals(from,input.getSelectionStart());assertEquals(draft.length(),input.getSelectionEnd());
+                assertEquals("Não foi possível salvar. Tente novamente.",input.getError().toString());
+                assertEquals(0,resumed.aliasWrites);assertEquals("Oficina A",persistedAlias(key));
+            }finally{resumed.release.countDown();a.retainTransport=false;}
+            drainWorker();assertFalse(a.busy);assertSame(editor,a.dialog);assertSame(input,editor.getCurrentFocus());
+            assertEquals(1,resumed.syncs);assertEquals(0,resumed.aliasWrites);assertEquals(1,store.writes);
+            assertTrue(editor.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
             if(draft.isEmpty())press(editor.getButton(AlertDialog.BUTTON_POSITIVE));
             else input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
             drainWorker();assertNull(a.dialog);assertEquals(draft.isEmpty()?null:draft,persistedAlias(key));
+            assertEquals(1,resumed.aliasWrites);assertFalse(resumed.pref.contains(ActivityRows.key(agent(1),id(1))));
             assertEquals(draft.isEmpty()?TITLE:draft,title(rows().get(0)));
         }
     }
@@ -1036,6 +1066,63 @@ public class NativeRender {
         assertEquals("11%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
         advancePlan(12,5);assertTrue(sheetText(body).contains("Sem leitura atual"));assertNull(body.findViewWithTag("plan-observed"));
         assertEquals(2,store.syncs);assertEquals(reads,a.refreshes);a.dialog.dismiss();settle();
+        // Keep the short-only refresh above; now force an intermediate weekly publication too.
+        for(PlanReply reply:PlanReply.values())checkShortSelection(reply);
+    }
+    private enum PlanReply { SAME, SHORT_EXPIRED, MISSING, WEEK_EXPIRED }
+    private void checkShortSelection(PlanReply reply) throws Exception {
+        boolean missing=reply==PlanReply.MISSING,weekExpires=reply==PlanReply.WEEK_EXPIRED;
+        a.displayTime=NOW;HeldStore store=heldStore();int reads=a.refreshes;
+        a.p=measured(9,26);a.forecast=null;a.five=FiveHour.predict(brief(5),NOW,null);a.go(3);settle();
+        store.week=measured(weekExpires?4:12,31);store.brief=missing?Collections.emptyList():brief(5);
+        store.holdFive=new java.util.concurrent.CountDownLatch(1);
+        a.syncWorker();View body;
+        try{
+            assertTrue(store.started.await(5,java.util.concurrent.TimeUnit.SECONDS));settle();
+            click("Uso do plano");body=a.dialog.findViewById(android.R.id.content);
+            press(body.findViewWithTag("plan-short"));assertTrue(body.findViewWithTag("plan-short").isSelected());
+            assertEquals("4%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
+            press(body.findViewWithTag("plan-calibration"));
+            store.release.countDown();assertTrue(store.fiveStarted.await(5,java.util.concurrent.TimeUnit.SECONDS));settle();
+            assertTrue(a.busy);assertSame(store.week,a.p);assertNull(a.five);
+            assertNull(body.findViewWithTag("plan-short"));assertTrue(body.findViewWithTag("plan-calibration").isSelected());
+            assertTrue(sheetText(body),sheetText(body).contains("Atualizando as 5 h. Exibindo a semana."));
+            press(body.findViewWithTag("plan-conversations"));
+            assertEquals("11%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
+            press(body.findViewWithTag("plan-calibration"));
+            if(reply==PlanReply.SHORT_EXPIRED){
+                advancePlan(5,5);assertTrue(a.busy);
+                assertTrue(sheetText(body),sheetText(body).contains("A janela de 5 h terminou. Exibindo a semana."));
+            }
+            // The result can reach Main after weekly expiry but before the sheet timer runs.
+            if(weekExpires)a.displayTime=NOW+4;
+        }finally{store.release.countDown();store.holdFive.countDown();}
+        drainWorker();assertFalse(a.busy);assertSame(body,a.dialog.findViewById(android.R.id.content));
+        assertTrue(body.findViewWithTag("plan-calibration").isSelected());
+        assertFalse(sheetText(body).contains("Atualizando as 5 h"));
+        if(reply==PlanReply.SAME || weekExpires){
+            if(weekExpires){
+                assertNull(body.findViewWithTag("plan-week"));assertNull(body.findViewWithTag("plan-short"));
+            }else{
+                assertTrue(body.findViewWithTag("plan-short").isSelected());assertFalse(body.findViewWithTag("plan-week").isSelected());
+            }
+            assertFalse(sheetText(body).contains("Exibindo a semana"));
+            press(body.findViewWithTag("plan-conversations"));
+            assertEquals("4%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
+        }else{
+            assertNull(body.findViewWithTag("plan-short"));assertNull(body.findViewWithTag("plan-week"));
+            assertTrue(sheetText(body).contains(missing?"Leitura de 5 h indisponível":"A janela de 5 h terminou"));
+            press(body.findViewWithTag("plan-conversations"));
+        }
+        if(weekExpires)advancePlan(5,1);
+        else{
+            if(reply!=PlanReply.SHORT_EXPIRED)advancePlan(5,5);
+            assertNull(body.findViewWithTag("plan-short"));assertTrue(sheetText(body).contains("Exibindo a semana"));
+            assertEquals("11%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
+            advancePlan(12,7);
+        }
+        assertTrue(sheetText(body).contains("Sem leitura atual"));assertNull(body.findViewWithTag("plan-observed"));
+        assertEquals(1,store.syncs);assertEquals(reads,a.refreshes);a.dialog.dismiss();settle();
     }
     @Test public void delayedChartTap() throws Exception {
         start("390delayed",false,false);a.day=DAY;a.hour=-1;a.go(1);settle();int reads=a.refreshes;
@@ -1119,6 +1206,8 @@ public class NativeRender {
     }
     @Test public void aliasInFlight() throws Exception {
         start("390alias",false,false);a.go(1);settle();String key=ActivityRows.key(agent(0),id(0));
+        // Retain a real analysis so the recreated list is available even with the writer blocked.
+        HeldStore initial=heldStore();initial.release.countDown();a.syncWorker();drainWorker();assertEquals(1,initial.syncs);
         a.s.db.close();AliasStore store=new AliasStore(a);a.s=store;store.accept=true;
         press(rows().get(0));press(a.dialog.getWindow().getDecorView().findViewWithTag("session-more"));
         press(a.dialog.getWindow().getDecorView().findViewWithTag("session-alias"));
@@ -1128,6 +1217,20 @@ public class NativeRender {
             rotateFixture();assertNotSame(editor,a.dialog);assertNotNull(a.dialog);
             assertFalse(((AlertDialog)a.dialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
             assertEquals(TITLE,title(rows().get(0)));assertFalse(a.s.pref.contains(key));
+            a.retainTransport=true;rotateFixture();HeldStore resumed=(HeldStore)a.s;
+            try{
+                // The new sync is queued behind this same write. Reopening must join its receipt.
+                editor=reopenAliasWhileSyncing();EditText field=editor.getWindow().getDecorView().findViewWithTag("alias-input");
+                assertEquals("Caderno",field.getText().toString());assertFalse(field.isEnabled());
+                assertFalse(editor.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+                assertFalse(editor.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled());
+                field.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+                editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                assertEquals(1,store.writes);assertEquals(0,resumed.aliasWrites);assertEquals(0,resumed.syncs);
+                store.release.countDown();assertTrue(resumed.started.await(5,java.util.concurrent.TimeUnit.SECONDS));settle();
+                assertTrue(a.busy);assertNull(a.dialog);assertEquals("Caderno",title(rows().get(0)));
+            }finally{resumed.release.countDown();a.retainTransport=false;}
+            drainWorker();assertEquals(1,resumed.syncs);assertEquals(0,resumed.aliasWrites);
         }finally{store.release.countDown();}
         drainWorker();assertEquals(1,store.writes);assertNull(a.dialog);assertEquals("Caderno",title(rows().get(0)));
         assertEquals("Caderno",persistedAlias(key));

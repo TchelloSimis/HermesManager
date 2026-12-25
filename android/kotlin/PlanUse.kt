@@ -54,8 +54,9 @@ object PlanUse {
             visibility = View.GONE
         }
         var training = false
-        var short = false
+        var preferShort = false
         var selectedReset: Long? = null
+        var fallbackNotice: String? = null
         lateinit var schedule: (List<Long>) -> Unit
         lateinit var categories: View
         fun draw() {
@@ -64,27 +65,36 @@ object PlanUse {
             val five = if (available) five(a) else null
             val weeklyReset = week?.let { a.p.reset }
             val shortReset = five?.let { a.five?.reset }
+            // A changed week can be published alone before the short calculation.
+            // Retain the choice and its deadline, not the previous measurements.
+            val previousReset = selectedReset
+            val pendingShort = previousReset?.takeIf {
+                preferShort && five == null && available && a.awaitingProjection() && a.now() < it
+            }
+            val short = five != null && (preferShort || week == null)
             val both = week != null && five != null
+            // Only a definitive fallback survives a category change. The week
+            // itself may expire just as the short result arrives.
+            if (both || week == null && five == null || previousReset == null || pendingShort != null) {
+                fallbackNotice = null
+            } else if (preferShort != short) {
+                val expired = a.now() >= previousReset
+                fallbackNotice = when {
+                    short && expired -> "A semana terminou. Exibindo as 5 h."
+                    short -> "Semana indisponível. Exibindo as 5 h."
+                    expired -> "A janela de 5 h terminou. Exibindo a semana."
+                    else -> "Leitura de 5 h indisponível. Exibindo a semana."
+                }
+            }
+            val message = if (pendingShort != null && week != null) "Atualizando as 5 h. Exibindo a semana." else fallbackNotice
+            if (message != null && notice.text != message) notice.text = message
+            notice.visibility = if (message == null) View.GONE else View.VISIBLE
             if (!both) {
                 windows.removeAllViews()
-                val wasShort = short
-                short = week == null && five != null
-                if (week == null && five == null || selectedReset == null) notice.visibility = View.GONE
-                else if (wasShort != short) {
-                    val expired = a.now() >= checkNotNull(selectedReset)
-                    notice.text = when {
-                        short && expired -> "A semana terminou. Exibindo as 5 h."
-                        short -> "Semana indisponível. Exibindo as 5 h."
-                        expired -> "A janela de 5 h terminou. Exibindo a semana."
-                        else -> "Leitura de 5 h indisponível. Exibindo a semana."
-                    }
-                    notice.visibility = View.VISIBLE
-                }
             } else if (windows.childCount == 0) {
-                notice.visibility = View.GONE
                 PaceUI.gap(a, windows, 8)
                 windows.addView(tabs(a, "Semana", "5 h", "plan-week", "plan-short", short) {
-                    short = it
+                    preferShort = it
                     draw()
                 }, -1, -2)
             }
@@ -96,8 +106,11 @@ object PlanUse {
                 page.addView(a.label(empty, 16, a.muted), -1, -2)
             } else if (training) calibration(a, page, short)
             else breakdown(a, page, window, short)
-            selectedReset = if (short) shortReset else weeklyReset
-            schedule(listOfNotNull(weeklyReset, shortReset))
+            if (pendingShort == null) {
+                preferShort = short
+                selectedReset = if (short) shortReset else weeklyReset
+            }
+            schedule(listOfNotNull(weeklyReset, shortReset, pendingShort))
         }
         PaceUI.gap(a, body, 12)
         categories = tabs(a, "Estimativas", "Calibração", "plan-conversations", "plan-calibration") {

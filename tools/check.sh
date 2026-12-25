@@ -7,7 +7,12 @@ export TZ=UTC
 python3 -IB tools/bundle.py
 python3 -B -m unittest discover -s bridge -v
 # Both collectors have modules with the same names. Use separate processes.
-( cd pace && python3 -B -m unittest discover -s . -v )
+(
+    cd pace
+    sandbox=$(mktemp -d "${TMPDIR:-${RUNNER_TEMP:-$PWD}}/pace-tests.XXXXXXXX")
+    trap 'rmdir -- "$sandbox"' EXIT
+    HOME="$sandbox" TMPDIR="$sandbox" python3 -B -m unittest discover -s . -v
+)
 bash android/build.sh check
 python3 -B tests/activity/test_sql.py -v < android/build/queries.txt
 python3 -IB -c 'import xml.etree.ElementTree as ET

@@ -8,6 +8,8 @@ Na lista de conversas, **% parcial** mostra apenas a parte já estimada quando a
 
 A ponte pública 1.4.1 recupera o trecho final antes do teto ou da renovação quando já existe um ajuste ativo, os registros são conciliáveis e há consumo medido suficiente. Não transfere saldo entre ciclos.
 
+O kit também inclui os [fontes e testes da variante Pace 1.5.6](../pace/) para auditoria. Ela não substitui a ponte padrão.
+
 Instale o APK sobre a versão anterior e atualize a ponte pública com o kit desta versão, sem refazer o vínculo.
 
 Android 11 ou superior · `br.com.tchello.pace` · `versionCode 32` · [Instalação](SETUP.md) · [Atualizações](UPDATES.md)

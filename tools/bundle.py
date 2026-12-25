@@ -34,12 +34,12 @@ def inventory():
             raise ValueError('Invalid source path')
         if path not in {'LICENSE', 'NOTICE', 'AGENTS.md', 'README.md', 'SECURITY.md',
                         'THIRD_PARTY.md', '.gitignore', '.github/workflows/delivery.yml',
-                        'android/.gitignore', 'docs/telas.png', 'bridge/requirements.txt',
+                        'android/.gitignore', 'docs/telas.png', 'bridge/requirements.txt', 'pace/pace_observer/plugin.yaml',
                         'android/res/raw/material_license.txt', 'android/build.gradle.kts',
                         'android/settings.gradle.kts', 'android/gradle.properties', 'android/gradlew',
                         'android/gradlew.bat', 'android/gradle/wrapper/gradle-wrapper.properties',
                         'android/gradle/wrapper/gradle-wrapper.jar'} and not re.fullmatch(
-                r'(?:android|bridge|docs|skills|tests|tools)/[a-zA-Z0-9_/-]+\.(?:py|sh|md|java|kt|xml)', path):
+                r'(?:android|bridge|pace|docs|skills|tests|tools)/[a-zA-Z0-9_/-]+\.(?:py|sh|md|java|kt|xml)', path):
             raise ValueError('Unexpected release input: ' + path)
         body = subprocess.check_output(['git', 'cat-file', 'blob', oid], cwd=ROOT)
         if body != (ROOT / path).read_bytes() or len(body) > 2_000_000:

@@ -1,0 +1,4 @@
+name: pace-observer
+version: 2.0.0
+description: Telemetria local de tentativas e indisponibilidade, sem conteúdo.
+provides_hooks: [pre_api_request, post_api_request, api_request_error, pre_auxiliary_call, post_auxiliary_call, subagent_start, subagent_stop, on_session_end]

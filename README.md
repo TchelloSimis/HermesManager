@@ -1,5 +1,7 @@
 # Hermes Manager
 
+**Pontes:** [padrão 1.4.1](bridge/) para instalação do Manager e [Pace 1.5.6](pace/) para integração com o log local do Auto Reset. São variantes distintas, com testes e armazenamento separados.
+
 Acompanhe no Android quanto resta do seu plano e quais conversas e rotinas do [Hermes Agent](https://hermes-agent.nousresearch.com/docs/) mais consomem. Compare o uso por modelo, por subagente ou pelo custo equivalente de API em dólares.
 
 **[Baixar o APK](https://github.com/TchelloSimis/HermesManager/releases/latest)** · [Instalação manual](docs/SETUP.md) · [Privacidade](SECURITY.md)

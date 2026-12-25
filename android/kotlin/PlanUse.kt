@@ -38,50 +38,58 @@ object PlanUse {
             return
         }
         val page = a.box(false)
+        val windows = a.box(false)
+        val notice = a.label("", 15, a.muted).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            visibility = View.GONE
+        }
         var training = false
         var short = week(a) == null && five(a) != null
+        val deadlines = listOfNotNull(week(a)?.let { a.p.reset }, five(a)?.let { a.five?.reset })
+        lateinit var categories: View
         fun draw() {
+            val week = week(a)
+            val five = five(a)
+            val both = week != null && five != null
+            if (!both) {
+                windows.removeAllViews()
+                val wasShort = short
+                short = week == null && five != null
+                if (week == null && five == null) notice.visibility = View.GONE
+                else if (wasShort != short) {
+                    notice.text = if (short) "A semana terminou. Exibindo as 5 h."
+                        else "A janela de 5 h terminou. Exibindo a semana."
+                    notice.visibility = View.VISIBLE
+                }
+            } else if (windows.childCount == 0) {
+                PaceUI.gap(a, windows, 8)
+                windows.addView(tabs(a, "Semana", "5 h", "plan-week", "plan-short") {
+                    short = it
+                    draw()
+                }, -1, -2)
+            }
             page.removeAllViews()
-            val window = if (short) five(a) else week(a)
-            if (window == null) page.addView(a.label("Sem leitura atual", 16, a.muted), -1, -2)
-            else if (training) calibration(a, page, short)
+            val window = if (short) five else week
+            categories.visibility = if (window == null) View.GONE else View.VISIBLE
+            if (window == null) {
+                page.addView(a.label("Sem leitura atual", 16, a.muted), -1, -2)
+            } else if (training) calibration(a, page, short)
             else breakdown(a, page, window, short)
         }
         PaceUI.gap(a, body, 12)
-        body.addView(tabs(a, "Estimativas", "Calibração", "plan-conversations", "plan-calibration") {
+        categories = tabs(a, "Estimativas", "Calibração", "plan-conversations", "plan-calibration") {
             training = it
             draw()
-        }, -1, -2)
-        if (five(a) != null && week(a) != null) {
-            PaceUI.gap(a, body, 8)
-            body.addView(tabs(a, "Semana", "5 h", "plan-week", "plan-short") {
-                short = it
-                draw()
-            }, -1, -2)
         }
+        body.addView(categories, -1, -2)
+        body.addView(windows, -1, -2)
         PaceUI.gap(a, body, 14)
+        body.addView(notice, -1, -2)
         body.addView(page, -1, -2)
         draw()
         PaceUI.sheet(a, "Uso do plano", body)
         (body.parent as? android.widget.ScrollView)?.scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
-        // The plan behind a modal waits for dismissal before refreshing. Retire
-        // this sheet's readings and progress at the actual window boundary too.
-        val deadlines = listOfNotNull(week(a)?.let { a.p.reset }, five(a)?.let { a.five?.reset }).distinct().sorted()
-        val expiry = object : Runnable, View.OnAttachStateChangeListener {
-            var index = 0
-            override fun run() {
-                val now = a.now()
-                while (index < deadlines.size && deadlines[index] <= now) {
-                    index++
-                    draw()
-                }
-                if (index < deadlines.size) body.postDelayed(this, (deadlines[index] - now) * 1000L)
-            }
-            override fun onViewAttachedToWindow(v: View) = run()
-            override fun onViewDetachedFromWindow(v: View) { v.removeCallbacks(this) }
-        }
-        body.addOnAttachStateChangeListener(expiry)
-        if (body.isAttachedToWindow) expiry.run()
+        PaceUI.deadlines(a, body, deadlines, ::draw)
     }
 
     private fun tabs(a: Main, left: String, right: String, first: String, second: String,

@@ -10,7 +10,6 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -126,8 +125,7 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
             paint.color = fill
             c.drawRoundRect(x - r, y - r, x + r, y + r, corner, corner, paint)
             if (partial) {
-                val luminance = Color.luminance(fill)
-                paint.color = if (abs(luminance - Color.luminance(a.fg)) > abs(luminance - Color.luminance(a.bg))) a.fg else a.bg
+                paint.color = Screen.mark(a, fill)
                 val dot = minOf(1.05f * density, r * .15f)
                 val edge = r - dot * 1.25f
                 val path = Path()
@@ -141,7 +139,7 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
                 }
             }
         } else {
-            paint.color = Screen.blend(a.bg, a.muted, .54f)
+            paint.color = Screen.contextInk(a, a.bg, a.muted)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = density
             c.drawRoundRect(x - r + density, y - r + density, x + r - density, y + r - density, corner, corner, paint)
@@ -235,8 +233,8 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
             val x = left + step * (i / 7 + .5f)
             val y = top + row * (i % 7 + .5f)
             if (day < earliest) {
-                paint.color = a.tint
-                canvas.drawCircle(x, y, a.dp(1.3f).toFloat(), paint)
+                paint.color = a.muted
+                canvas.drawCircle(x, y, a.dp(1.5f).toFloat(), paint)
                 continue
             }
             tile(canvas, x, y, r, valueAt(i), partial(i), day == a.day && a.scope == Screen.DAY)

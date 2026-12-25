@@ -48,7 +48,31 @@ internal class ForecastSheet(private val a: Main) {
             a.explain("Previsão indisponível", "Sem leitura do plano.")
             return
         }
+        val opened = a.now()
         val stale = a.stale()
+        val heading = PaceUI.sheet(a, populate(stale), body)
+        heading.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        // Keep the rightmost percent sign clear of the scroll thumb at large font scales.
+        val scroll = body.parent as ScrollView
+        scroll.scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
+        PaceUI.deadlines(a, body, listOf(a.planDeadline(), p.reset).filter { it > opened }) {
+            val expanded = details.isShown
+            val y = scroll.scrollY
+            val relative = if (expanded && y >= details.top) y - details.top else null
+            body.removeAllViews()
+            details.removeAllViews()
+            heading.text = populate(true, expanded)
+            scroll.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+                override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int,
+                                            ol: Int, ot: Int, or: Int, ob: Int) {
+                    v.removeOnLayoutChangeListener(this)
+                    scroll.scrollTo(0, if (relative != null && details.isShown) details.top + relative else y)
+                }
+            })
+        }
+    }
+
+    private fun populate(stale: Boolean, expanded: Boolean = false): String {
         val f = a.forecast.takeUnless { stale }
         val future = Screen.projected(p, f)
         val title = when {
@@ -108,6 +132,7 @@ internal class ForecastSheet(private val a: Main) {
             }
             details.addView(a.label("O histórico recebe o restante. Com menos de três comparações por prazo, os pesos são iguais.", 14, a.muted), -1, -2)
         }
+        if (stale) body.addView(a.label("Última leitura", 15, a.muted), -1, -2)
         balance()
         if (Screen.hasWeek(p) && p.reset > a.now()) pair(body, "Renovação estimada", dated(p.reset))
         else pair(body, "Renovação", "Não confirmada")
@@ -116,17 +141,15 @@ internal class ForecastSheet(private val a: Main) {
             pair(details, "Habitual às ${time(p.t)}", a.percent(it))
         }
         accuracy()
-        if (details.childCount != 0) disclosure()
-        if (stale && !a.busy) {
+        if (details.childCount != 0) disclosure(expanded)
+        if (stale) {
             gap(body, 12)
             body.addView(a.button("Atualizar", true) {
                 a.dialog?.dismiss()
                 a.request("sync")
             }, -1, -2)
         }
-        PaceUI.sheet(a, title, body)
-        // Keep the rightmost percent sign clear of the scroll thumb at large font scales.
-        (body.parent as? ScrollView)?.scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
+        return title
     }
 
     private fun summary(whenText: String, range: String) {
@@ -196,7 +219,7 @@ internal class ForecastSheet(private val a: Main) {
         }
     }
 
-    private fun disclosure() {
+    private fun disclosure(expanded: Boolean) {
         gap(body, 12)
         body.addView(View(a).apply { setBackgroundColor(a.track) }, -1, a.dp(1))
         val button = a.box(true)
@@ -205,8 +228,8 @@ internal class ForecastSheet(private val a: Main) {
         a.flex(button, PaceUI.weight(a.label("Detalhes", 16, a.accent), 600))
         button.addView(fold, a.dp(24), a.dp(24))
         SessionViews.action(button)
-        details.visibility = View.GONE
-        fold.expanded(button, false)
+        details.visibility = if (expanded) View.VISIBLE else View.GONE
+        fold.expanded(button, expanded)
         a.touch(button, Color.TRANSPARENT, 12) {
             val opening = details.visibility != View.VISIBLE
             details.visibility = if (opening) View.VISIBLE else View.GONE

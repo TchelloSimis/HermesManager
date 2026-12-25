@@ -60,6 +60,7 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
                 cursor < 0 -> list()
                 hours && cursor < a.now() -> {
                     val index = ((cursor - from) / 3600).toInt()
+                    savedCursor = -1L
                     a.hour = if (a.hour == index) -1 else index
                     a.show()
                 }
@@ -101,6 +102,13 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
         parent.addView(panel, -1, -2)
         selection = panel
         readout = reading
+        val kept = savedCursor
+        if (kept >= 0) {
+            val valid = if (hours) kept in from until minOf(to, a.now())
+                else inCycle(kept) || kept > p.t && future.ceilingKey(kept) != null
+            // The user may have panned away from the cursor. Don't recenter here.
+            if (valid) present(kept) else savedCursor = -1L
+        }
     }
 
     fun inCycle(t: Long): Boolean = t >= observedFrom && t <= p.t
@@ -241,6 +249,7 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
             if (n.isFinite()) max = maxOf(n, max)
         }
         val selected = if (cursor >= 0) ((cursor - from) / 3600).toInt() else a.hour
+        val contextInk = Screen.contextInk(a, a.panel, a.accent)
         c.save()
         c.clipRect(left, 0f, right, bottom)
         for (i in series.hours.indices) {
@@ -254,7 +263,7 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
                 c.drawCircle(x, bottom - a.dp(1.5f), a.dp(1.2f).toFloat(), b)
             } else {
                 val height = if (n == 0.0) a.dp(1).toFloat() else maxOf(a.dp(2).toFloat(), (bottom - top) * (n / max).toFloat())
-                b.color = if (selected < 0 || selected == i) a.accent else Screen.blend(a.panel, a.accent, .3f)
+                b.color = if (selected < 0 || selected == i) a.accent else contextInk
                 val radius = minOf(r, height / 3)
                 c.drawRoundRect(x - r, bottom - height, x + r, bottom, radius, radius, b)
                 if (series.partial(series.hours[i])) {
@@ -264,6 +273,14 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
             }
         }
         c.restore()
+        if (selected in series.hours.indices) {
+            val center = x(from + selected * 3600L + 1800L)
+            if (center in left..right) {
+                b.color = a.fg
+                val half = a.dp(3).toFloat()
+                c.drawRoundRect(center - half, bottom + a.dp(2), center + half, bottom + a.dp(4), half, half, b)
+            }
+        }
         text()
         val fit = maxOf(1, ((right-left) / (b.measureText("24h") + a.dp(18))).toInt())
         val step = listOf(1, 2, 3, 4, 6, 12, 24).firstOrNull { it * fit * 3600L >= windowEnd - windowStart } ?: 24
@@ -474,8 +491,13 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
     }
 
     fun read(t: Long) {
-        cursor = t
         if (t in from..to) reveal(if (hours) t + 1800 else t)
+        present(t)
+    }
+
+    private fun present(t: Long) {
+        cursor = t
+        savedCursor = t
         val value = if (t < 0) "" else describe(t)
         readout?.text = value
         selection?.visibility = if (t < 0) GONE else VISIBLE

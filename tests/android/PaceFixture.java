@@ -31,7 +31,10 @@ public final class PaceFixture extends Main {
             soft=Color.parseColor(dark?"#48366C":"#EADCFF");
             track=Screen.blend(panel,fg,.17f);disk=dark?Screen.blend(tint,fg,.18f):Color.WHITE;
         }
-        s.pref.edit().clear().putString("url","fixture:offline").putLong("last_sync",NOW).commit();
+        // seed() deliberately closes/reopens the fixture store. A recreated Activity
+        // must use its live database, not the original (closed) ViewModel handle.
+        if(!s.db.isOpen())s=new Store(this);
+        if(b==null)s.pref.edit().clear().putString("url","fixture:offline").putLong("last_sync",NOW).commit();
 
     }
     @Override public void auth(boolean admin){authAttempts++;if(!admin||!canRestart())throw new AssertionError("auth outside restart");}

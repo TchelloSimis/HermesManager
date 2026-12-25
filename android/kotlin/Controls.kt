@@ -130,14 +130,26 @@ object Controls {
                       onClick: () -> Unit): View {
         val row = a.box(true)
         val key = PaceUI.weight(a.label(title, 16, a.fg), 550)
-        val end = a.label(note, 15, if (test) a.accent else a.muted)
+        val action = when {
+            !test -> note
+            a.testing -> "Testando…"
+            note.isEmpty() -> "Testar"
+            else -> "Testar novamente"
+        }
+        val end = a.label(action, 15, if (test) a.accent else a.muted)
         if (sample != null) {
             val dot = a.dp(17)
             sample.layoutParams = LinearLayout.LayoutParams(dot, dot)
             row.addView(sample)
             PaceUI.gap(a, row, 9)
         }
-        a.flex(row, if (note.isEmpty()) key else SessionViews.pair(a, key, end))
+        val line = if (action.isEmpty()) key else SessionViews.pair(a, key, end)
+        if (test && note.isNotEmpty() && !a.testing) {
+            a.flex(row, a.box(false).apply {
+                addView(line, -1, -2)
+                addView(a.label(note, 14, a.muted), -1, -2)
+            })
+        } else a.flex(row, line)
         if (!test) {
             PaceUI.gap(a, row, 6)
             row.addView(a.label("›", 21, a.accent))
@@ -145,6 +157,10 @@ object Controls {
         row.setPadding(a.dp(14), a.dp(7), a.dp(14), a.dp(7))
         row.contentDescription = if (test) "Testar Chronos-3 Mini" else title
         if (note.isNotEmpty()) row.stateDescription = note
+        ReadingState.setting(row, title)
+        for (i in 0 until row.childCount) {
+            row.getChildAt(i).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
         row.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         SessionViews.action(row)
         a.touch(row, a.panel, 20) { onClick() }
@@ -161,6 +177,7 @@ object Controls {
         val time = when {
             partial -> "Sincronização parcial"
             last <= 0 -> "Sem sincronização"
+            a.message.isNotEmpty() -> "Última sincronização completa · ${a.date(last, "dd/MM HH:mm")}"
             Screen.day(last) == Screen.day(a.now()) -> "Sincronizado às ${a.date(last, "HH:mm")}"
             else -> "Sincronizado em ${a.date(last, "dd/MM HH:mm")}"
         }
@@ -169,17 +186,21 @@ object Controls {
         val labels = a.box(false)
         labels.addView(PaceUI.weight(a.label("Computador", 16, a.fg), 570), -1, -2)
         labels.addView(a.label(time, 14, if (partial) a.error else a.muted), -1, -2)
+        if (a.message.isNotEmpty()) labels.addView(a.label(a.message, 14, a.error), -1, -2)
+        labels.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         a.flex(computer, labels)
-        computer.addView(a.label("›", 21, a.accent))
+        computer.addView(a.label("›", 21, a.accent).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
         computer.setPadding(a.dp(14), a.dp(8), a.dp(12), a.dp(8))
         computer.contentDescription = "Computador"
-        computer.stateDescription = time
+        computer.stateDescription = listOf(time, a.message).filter { it.isNotEmpty() }.joinToString(". ")
+        ReadingState.setting(computer, "Computador")
         SessionViews.action(computer)
         a.touch(computer, a.panel, 20) { computerSheet(a) }
         a.flex(row, computer)
         PaceUI.gap(a, row, 7)
         val sync = PaceUI.symbol(a, "sync", 48)
         sync.contentDescription = "Sincronizar agora"
+        ReadingState.setting(sync, "sync")
         SessionViews.action(sync)
         a.touch(sync, a.soft, 22) { a.request("sync") }
         sync.isEnabled = !a.busy && !a.testing
@@ -239,7 +260,7 @@ object Controls {
             fact(a, this, "Títulos", "Com permissão")
             addView(a.label("Títulos podem aparecer nas capturas de tela e nos Recentes.", 15, a.muted), -1, -2)
         }
-        group("GitHub") {
+        if (Releases.repo(Releases.slug(a))) group("GitHub") {
             addView(a.label("Ao buscar atualizações, o GitHub recebe seu endereço IP.", 15, a.muted), -1, -2)
         }
         PaceUI.sheet(a, "Privacidade", box)
@@ -267,15 +288,15 @@ object Controls {
             val status = if (a.s.claudeCosts()) a.s.estimateStatus else ""
             entry(a, "Uso do plano", status, first = false, last = !mini) { PlanUse.show(a) }
             if (mini) {
-                val result = a.miniResult.removePrefix("Mini verificado · ").ifEmpty { "Testar" }
-                val test = entry(a, "Chronos-3 Mini", if (a.testing) "Testando…" else result,
+                val result = a.miniResult.removePrefix("Mini verificado · ")
+                val test = entry(a, "Chronos-3 Mini", result,
                     first = false, test = true) { a.testMini() }
                 test.isEnabled = !a.busy && !a.testing
                 test.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             }
         }
         section(a, "Aplicativo")
-        entry(a, "Privacidade", last = false) { privacy(a) }
+        entry(a, "Privacidade", last = !Releases.repo(Releases.slug(a))) { privacy(a) }
         Releases.section(a)
     }
 }

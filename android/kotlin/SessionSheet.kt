@@ -32,6 +32,20 @@ internal class SessionSheet private constructor(
             SessionSheet(a, set, row, rankingMetric).open()
         }
 
+        fun returnToAlias(a: Main, set: ActivityRows.SetOfRows, row: ActivityRows.Row, metric: Int) {
+            val sheet = SessionSheet(a, set, row, metric)
+            sheet.open()
+            sheet.body.findViewWithTag<View>("session-more")?.performClick()
+            sheet.body.findViewWithTag<View>("session-alias")?.let { action ->
+                action.post {
+                    if (action.isShown) {
+                        a.reading.focus(action)
+                        action.requestRectangleOnScreen(Rect(0, 0, action.width, action.height), true)
+                    }
+                }
+            }
+        }
+
         @JvmStatic fun validShare(pp: Double, origins: Int, origin: String?): Boolean =
             pp.isFinite() && pp in 0.0..100.0 && origins == 1 && origin == "assinatura"
     }
@@ -429,7 +443,7 @@ internal class SessionSheet private constructor(
         fact(target, "Atividade", ActivityRows.range(a, set, row.first, row.last))
         counters(target, row)
         if (usage.named) {
-            val alias = ActivityRows.link(a, "Editar apelido") { ActivityRows.rename(a, set, row) }
+            val alias = ActivityRows.link(a, "Editar apelido") { AliasEditor.open(a, set, row, metric) }
             alias.tag = "session-alias"
             target.addView(alias, MATCH_PARENT, WRAP_CONTENT)
         }

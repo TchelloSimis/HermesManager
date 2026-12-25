@@ -67,6 +67,8 @@ open class Main : ComponentActivity() {
     }
 
     private lateinit var model: ManagerViewModel
+    internal val reading by lazy { ViewModelProvider(this)[ReadingState::class.java] }
+    internal var origin: View? = null
     private var rendered: ManagerViewModel.UiState? = null
     // Public mirrors for synchronous Views and the synthetic fixture. Only Main mutates Views.
     lateinit var worker: ExecutorService
@@ -187,7 +189,8 @@ open class Main : ComponentActivity() {
         metric = s.pref.getInt("usage_metric", -1)
         palette()
         savedInstanceState?.let { b ->
-            page = b.getInt("page")
+            reading.restore(b)
+            page = b.getInt("page").coerceIn(0, 3)
             group = b.getInt("group")
             day = b.getLong("day", -1)
             scope = b.getInt("scope")
@@ -203,6 +206,8 @@ open class Main : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         remember()
+        reading.save(outState)
+        AliasEditor.capture(this)
         outState.putInt("page", page)
         outState.putInt("group", group)
         outState.putLong("day", day)
@@ -307,7 +312,10 @@ open class Main : ComponentActivity() {
 
     fun remember() {
         val pane = scrollOrNull() ?: return
-        if (pane.height > 0 && pane.tag == page && dockOrNull()?.dead != true) pos[page] = pane.scrollY
+        if (pane.height > 0 && pane.tag == page && dockOrNull()?.dead != true) {
+            pos[page] = pane.scrollY
+            reading.remember(this, pane)
+        }
     }
 
     private fun suspendView() {
@@ -320,6 +328,8 @@ open class Main : ComponentActivity() {
             forecast = null
         }
         remember()
+        AliasEditor.capture(this)
+        repaint = null
         open = false
         epoch = model.suspendSession(epoch, busy)
         rendered = null
@@ -457,8 +467,8 @@ open class Main : ComponentActivity() {
                     val cold = p.t == 0L
                     applyAnalysis(ui.analysis)
                     if (day < 0 && p.t > 0) day = Screen.day(p.t)
-                    if (starting || (cold || page == 0) && dialog == null && (!hasDock() || !dock.touching && dock.settle == null)) show()
-                } else if (starting) show() else dockOrNull()?.updateProgress()
+                    if (starting || cold || page == 0) paintWhenIdle()
+                } else if (starting) paintWhenIdle() else dockOrNull()?.updateProgress()
             }
             is ManagerViewModel.Synced -> {
                 busy = false
@@ -470,7 +480,7 @@ open class Main : ComponentActivity() {
                 if (p.t == 0L && five == null && linked() && (task.success || task.incomplete) && s.planProvider != "none") {
                     mainThread.postDelayed(firstReading, 60_000)
                 }
-                redrawAfterSync()
+                paintWhenIdle(checkGateway = true)
             }
             is ManagerViewModel.Gateway -> {
                 gatewayResult(task.response != null, task.response, task.key, ui.session)
@@ -480,28 +490,41 @@ open class Main : ComponentActivity() {
             ManagerViewModel.Testing -> {
                 testing = true
                 miniResult = "Testando neste aparelho…"
-                show()
+                paintWhenIdle()
             }
             is ManagerViewModel.Tested -> {
                 testing = false
                 miniResult = task.text
-                if (page == 2) request("status") else show()
+                paintWhenIdle(checkGateway = true)
             }
         }
     }
 
-    private fun redrawAfterSync() {
+    // Commit the model/receipt immediately, coalesce only the rendering. Recheck
+    // the actual destination, including a reversal while the response was in flight.
+    private var repaint: Runnable? = null
+    private fun paintWhenIdle(checkGateway: Boolean = false) {
+        repaint?.let { mainThread.removeCallbacks(it) }
         val session = epoch
-        object : Runnable {
+        val next = object : Runnable {
             override fun run() {
-                if (!open || epoch != session || busy || testing || prompt) return
-                if (dialog != null || hasDock() && (dock.touching || dock.drag || dock.settle != null)) {
-                    mainThread.postDelayed(this, 120)
+                if (repaint !== this || !open || session != epoch || isDestroyed || isFinishing) return
+                if (dialog != null) return // onDismiss wakes this request, no polling behind a sheet
+                val owner = dockOrNull()?.takeUnless { it.dead }
+                if (prompt || owner != null && (owner.touching || owner.drag || owner.settle != null ||
+                        owner.tab(page).playing())) {
+                    mainThread.postDelayed(this, 50)
                     return
                 }
-                if (page == 2) request("status") else show()
+                repaint = null
+                if (page == 2 && linked() && !busy && !testing && (checkGateway || owner?.pendingStatus == true)) {
+                    owner?.pendingStatus = false
+                    request("status")
+                } else show()
             }
-        }.run()
+        }
+        repaint = next
+        next.run()
     }
 
     fun reconcileOnce(key: String, session: Int) {
@@ -552,7 +575,8 @@ open class Main : ComponentActivity() {
                 state = if (receiptPending) "Reinício em andamento" else "Reinício não confirmado"
             }
         }
-        show()
+        if (page == 2) dockOrNull()?.pendingStatus = false
+        paintWhenIdle()
         // A verified waiting receipt, not cooldown alone, starts a status-query chain.
         if (page == 2 && receiptPending) mainThread.postDelayed(poll, 5_000)
     }
@@ -580,6 +604,8 @@ open class Main : ComponentActivity() {
         d.setOnDismissListener {
             if (dialog === it) {
                 dialog = null
+                if (open) origin?.let { reading.focus(it) }
+                repaint?.let { mainThread.post(it) }
                 wakeExpiry()
             }
         }
@@ -610,7 +636,10 @@ open class Main : ComponentActivity() {
     fun touch(v: View, fill: Int, radius: Int, action: Runnable) {
         val ripple = ColorStateList.valueOf((fg and 0xffffff) or 0x22000000)
         v.background = RippleDrawable(ripple, shape(fill, radius), shape(Color.WHITE, radius))
-        v.setOnClickListener { action.run() }
+        v.setOnClickListener {
+            if (dialog == null) origin = v.takeIf { it.getTag(R.id.reading_position) != null }
+            action.run()
+        }
         v.isFocusable = true
         v.minimumHeight = dp(48)
     }
@@ -652,6 +681,10 @@ open class Main : ComponentActivity() {
     fun show() {
         if (!open) return
         remember()
+        repaint?.let { mainThread.removeCallbacks(it) }
+        repaint = null
+        origin = null
+        reading.bind(s)
         cancelExpiry()
         dockOrNull()?.stop()
         if (!hasBody()) body = box(false)
@@ -660,6 +693,7 @@ open class Main : ComponentActivity() {
         setContentView(dock)
         dock.display(page)
         if (page == 3) Releases.visible(this)
+        if (!busy && !testing && dialog == null) AliasEditor.resume(this)
     }
 
     fun selectShort(short: Boolean) {
@@ -758,7 +792,6 @@ open class Main : ComponentActivity() {
                 plan() // Schedule only the next strictly future deadline, if any.
                 val current = plot()
                 if (previous != null && current != null) {
-                    if (previous.cursor >= 0 && (previous.cursor <= p.t || current.future.isNotEmpty())) current.read(previous.cursor)
                     if (focused) current.requestFocus()
                 }
             } finally {

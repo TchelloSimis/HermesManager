@@ -67,19 +67,14 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
     @JvmField var restoreTab = -1
     @JvmField var pageFocus: View? = null
     @JvmField val status = Runnable { requestStatus() }
-    @JvmField val trail = ArrayList<Int>()
+    @JvmField val trail = a.reading.trail
     private var unregister: Runnable? = null
-    private val epoch = a.epoch
 
     init {
-        // Main.dock ainda não está inicializado na primeira exibição. Só herdar
-        // a navegação da raiz que está sendo substituída na mesma sessão.
-        val previous = a.findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0) as? Dock
-        if (previous != null && previous.epoch == epoch) {
-            trail.addAll(previous.trail)
-            if (previous.bar.hasFocus() && !previous.isInTouchMode) {
-                restoreTab = previous.bar.indexOfChild(previous.bar.focusedChild)
-            }
+        // History is independent of authorization. Never retain the old View tree.
+        val previous = a.dockOrNull()
+        if (previous != null && previous.bar.hasFocus() && !previous.isInTouchMode) {
+            restoreTab = previous.bar.indexOfChild(previous.bar.focusedChild)
         }
         if (trail.isEmpty()) trail.add(0)
         visit(a.page)
@@ -103,7 +98,7 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
 
     fun requestStatus() {
         if (pendingStatus && !dead && a.dock === this && a.open && a.page == 2 &&
-            !touching && settle == null && !tab(2).playing()) {
+            !a.busy && !a.testing && !a.prompt && !touching && settle == null && !tab(2).playing()) {
             pendingStatus = false
             // Main.show substitui a raiz inteira: aguardar a chegada do Gateway.
             if (a.linked()) a.request("status")
@@ -233,7 +228,7 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
             override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int,
                                         ol: Int, ot: Int, or: Int, ob: Int) {
                 pane.removeOnLayoutChangeListener(this)
-                pane.scrollTo(0, a.pos[n])
+                if (!dead) a.reading.restore(a, pane, n)
             }
         })
     }
@@ -375,6 +370,10 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
         if (old == n && !isInTouchMode) pageFocus?.requestFocus()
         pageFocus = null
         if (old != n) {
+            // The target may have been laid out as an inaccessible swipe neighbour.
+            if (a.scroll.isLaidOut && !a.scroll.isLayoutRequested && !bar.hasFocus()) {
+                a.reading.restore(a, a.scroll, n)
+            }
             tab(n).sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SELECTED)
             pendingStatus = n == 2 && a.linked()
         }

@@ -174,7 +174,7 @@ object FivePanel {
         init {
             tag = "five-chart"
             domain(start, data.reset, 6 * STEP)
-            pick(cursor)
+            pick(savedCursor.takeIf { it in points } ?: data.at)
         }
 
         override fun resetReading() = pick(data.at)
@@ -195,6 +195,7 @@ object FivePanel {
             if (note.text.isNotEmpty()) reveal(next)
             if (cursor == next && note.text.isNotEmpty()) return
             cursor = next
+            savedCursor = if (next == data.at) -1L else next
             val balance = points.getValue(cursor)
             val type = if (cursor > data.at) "Previsão" else "Leitura"
             val stamp = a.date(cursor, "HH:mm")

@@ -75,6 +75,27 @@ object Screen {
             channel(Color.blue(a), Color.blue(b)))
     }
 
+    private fun contrast(paper: Int, ink: Int): Float {
+        val p = Color.luminance(paper) + .05f
+        val i = Color.luminance(ink) + .05f
+        return maxOf(p, i) / minOf(p, i)
+    }
+
+    fun mark(a: Main, paper: Int): Int {
+        val ink = if (contrast(paper, a.fg) >= contrast(paper, a.bg)) a.fg else a.bg
+        if (contrast(paper, ink) >= 3f) return ink
+        // A vendor's dynamic tones may not straddle the full luminance range.
+        return if (contrast(paper, Color.BLACK) >= 3f) Color.BLACK else Color.WHITE
+    }
+
+    fun contextInk(a: Main, paper: Int, ink: Int): Int {
+        for (step in 12..20) {
+            val toned = blend(paper, ink, step / 20f)
+            if (contrast(paper, toned) >= 3f) return toned
+        }
+        return mark(a, paper)
+    }
+
     @JvmStatic fun card(a: Main, color: Int, radius: Int, x: Int, y: Int): LinearLayout = a.box(false).apply {
         background = a.shape(color, radius)
         setPadding(a.dp(x), a.dp(y), a.dp(x), a.dp(y))
@@ -116,7 +137,9 @@ object Screen {
             progress.setTextColor(a.accent)
             progress.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             if (a.progress.isEmpty()) progress.visibility = View.GONE
-            if (a.message.isNotEmpty() && page != 2) a.line(a.message, 14).setTextColor(a.error)
+            if (a.message.isNotEmpty() && page != 2 && !(page == 3 && a.linked())) {
+                a.line(a.message, 14).setTextColor(a.error)
+            }
             when {
                 page == 3 -> Controls.settings(a)
                 !a.linked() -> PaceUI.start(a, false)
@@ -319,6 +342,7 @@ object Screen {
         a.hour = -1
         if (a.page == 1) a.show() else {
             a.group = 0
+            a.reading.fromTop(1)
             a.pos[1] = 0
             a.go(1)
         }
@@ -336,6 +360,8 @@ object Screen {
             b.textSize = if (a.narrow()) 13f else 14f
             b.minimumHeight = a.dp(48)
             b.isSelected = on
+            ReadingState.setting(b, "appearance-$i")
+            SessionViews.action(b)
             need += ceil(b.paint.measureText(tabs[i])).toInt() + a.dp(12)
             b.setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(4))
             b.setTextColor(if (on) a.bg else a.fg)

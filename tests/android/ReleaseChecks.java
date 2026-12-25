@@ -104,6 +104,7 @@ final class ReleaseChecks {
             assertTrue(panel.automatic.isChecked());assertTrue(panel.open.isShown());
             assertEquals("https://github.com/sample/app/releases/tag/v1.0.0",panel.target);
             assertTrue(panel.status.getText().toString().contains("indisponível"));
+            assertTrue(panel.status.getText().toString().contains("Versão confirmada em "+a.date(p.getLong("at",0),"dd/MM HH:mm")));
             n.write(a.dialog.findViewById(android.R.id.content),"update-panel");
             toggle(panel);assertFalse(p.getBoolean(Releases.AUTO,true));
             a.dialog.dismiss();NativeRender.settle();

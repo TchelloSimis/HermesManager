@@ -8,7 +8,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
-import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToLong
@@ -19,14 +18,15 @@ abstract class ChartGesture(private val host: Main) : View(host) {
         const val ZOOM_IN = 0x7f0f0101
         const val ZOOM_OUT = 0x7f0f0102
         const val RESTORE = 0x7f0f0103
-
-        // Main.show replaces the whole tree when the hour changes. Keep only numbers,
-        // one committed range per chart and Activity; never keep a View or a pending tap.
-        private val saved = WeakHashMap<Main, MutableMap<String, Range>>()
     }
 
-    private data class Range(val epoch: Int, val from: Long, val to: Long, val cycle: Long,
-                             var start: Double, var span: Double)
+    internal class Range(val from: Long, val to: Long, val cycle: Long,
+                         var start: Double, var span: Double, var cursor: Long = -1L) {
+        fun coordinates() = doubleArrayOf(from.toDouble(), to.toDouble(), cycle.toDouble(), start, span, cursor.toDouble())
+    }
+    protected var savedCursor: Long
+        get() = range.cursor
+        set(value) { range.cursor = value }
     private lateinit var range: Range
     private var start = 0.0
     private var span = 1.0
@@ -39,12 +39,13 @@ abstract class ChartGesture(private val host: Main) : View(host) {
     protected val zoomed get() = span < length
 
     protected fun domain(from: Long, to: Long, minSeconds: Long, cycle: Long = from) {
-        val ranges = saved.getOrPut(host) { mutableMapOf() }
+        val ranges = host.reading.charts
         val key = tag.toString()
         val end = maxOf(from + 1, to)
         range = ranges[key]?.takeIf {
-            it.epoch == host.epoch && it.from == from && it.to == end && it.cycle == cycle
-        } ?: Range(host.epoch, from, end, cycle, from.toDouble(), (end-from).toDouble()).also { ranges[key] = it }
+            it.from == from && it.to == end && it.cycle == cycle && it.start >= from &&
+                it.span >= minOf(minSeconds, end - from) && it.start + it.span <= end + .0001
+        } ?: Range(from, end, cycle, from.toDouble(), (end-from).toDouble()).also { ranges[key] = it }
         minimum = minOf(minSeconds.toDouble(), length)
         start = range.start
         span = range.span
@@ -287,7 +288,10 @@ abstract class ChartGesture(private val host: Main) : View(host) {
             }
             MotionEvent.ACTION_MOVE -> if (finger >= 0) track(e)
             MotionEvent.ACTION_UP -> if (finger >= 0) {
-                val isTap = !drag && e.getPointerId(0) == finger && hypot(e.x-downX,e.y-downY) <= slop
+                // UP may be the first sample past slop, or reverse the last MOVE.
+                track(e)
+                if (finger < 0) return true // lost pointer or vertical scroll cancelled the gesture
+                val isTap = !drag && e.getPointerId(0) == finger
                 finish(false)
                 if (isTap) {
                     when {

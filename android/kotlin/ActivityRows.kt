@@ -4,23 +4,19 @@ import android.database.Cursor
 import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Color
-import android.text.InputFilter
 import android.view.Gravity
 import android.view.View
-import android.view.inputmethod.EditorInfo
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import java.util.TreeSet
 import java.util.regex.Pattern
 
 /** Each ranking uses a single accounting source. Assistant events are not calls. */
 object ActivityRows {
     @JvmField val FIELDS = arrayOf("calls", "inp", "outp", "rd", "wr", "reason")
-    @JvmField val LABELS = arrayOf("Chamadas", "Entrada", "Saída", "Cache lido", "Cache gravado", "Raciocínio")
+    @JvmField val LABELS = arrayOf("Chamadas", "Entrada sem cache", "Saída", "Cache lido", "Cache gravado", "Raciocínio")
     @JvmField val METRICS = arrayOf(
-        "Chamadas", "Tokens de entrada", "Tokens de saída", "Cache lido", "Cache gravado",
+        "Chamadas", "Entrada sem cache", "Tokens de saída", "Cache lido", "Cache gravado",
         "Raciocínio", "Registros do assistente"
     )
     const val EVENTS = 6
@@ -119,7 +115,7 @@ object ActivityRows {
     class SetOfRows private constructor(
         @JvmField val source: String, @JvmField val from: Long, @JvmField val to: Long,
         @JvmField val filter: Int, @JvmField val preview: Boolean,
-        hourly: Boolean, @JvmField val shortWindow: Boolean, hasShortShare: Boolean
+        private val hourly: Boolean, @JvmField val shortWindow: Boolean, hasShortShare: Boolean
     ) {
         constructor(name: String, from: Long, to: Long, type: Int, home: Boolean) :
             this(name, from, to, type, home, false, false, false)
@@ -165,6 +161,9 @@ object ActivityRows {
 
         // Same interval and schema check as the chat list, especially on 5 h.
         internal fun routines() = SetOfRows(source, from, to, 2, preview, false, shortWindow, shareColumn != null)
+
+        // A retained editor needs the predicate, not the page's list of titles.
+        internal fun predicate() = SetOfRows(source, from, to, filter, preview, hourly, shortWindow, shareColumn != null)
 
         fun hour(index: Int): SetOfRows {
             val at = from + index * 3600L
@@ -515,6 +514,7 @@ object ActivityRows {
                 a.scope = Screen.CYCLE
                 a.group = 0
                 a.hour = -1
+                a.reading.fromTop(1)
                 a.pos[1] = 0
                 a.go(1)
             }
@@ -542,7 +542,8 @@ object ActivityRows {
             list.addView(a.label(reason, 15, a.muted), -1, -2)
         } else {
             if (percent && !s.shares) {
-                list.addView(a.label("Ainda sem estimativas para este período. Selecione outra métrica para ver os totais.", 14, a.muted), -1, -2)
+                val action = if (set.preview) "Em Ver tudo, escolha outra métrica" else "Selecione outra métrica"
+                list.addView(a.label("Ainda sem estimativas para este período. $action para ver os totais.", 14, a.muted), -1, -2)
             } else if (percent && !all.pp.isFinite() && !all.partialShare) list.addView(a.label("Estimativas parciais", 14, a.muted), -1, -2)
             if (s.metric == API_COST && !all.usd.isFinite()) list.addView(a.label("— Sem preço ou dados suficientes", 14, a.muted), -1, -2)
             if (s.partial(all)) list.addView(a.label("* Soma parcial", 14, a.muted), -1, -2)
@@ -626,7 +627,7 @@ object ActivityRows {
             if (day !in Screen.earliest(a)..Screen.day(a.now())) continue
             val date = a.date(Screen.start(day), "dd/MM")
             val action = link(a, "Ver dia $date  →") { Screen.choose(a, day) }
-            action.contentDescription = "Ver o dia $date inteiro em Atividade, com os filtros atuais"
+            action.contentDescription = "Ver conversas de $date em Atividade"
             action.tag = "short-day"
             if (a.large()) dates.addView(action, -1, -2) else a.flex(dates, action)
         }
@@ -634,16 +635,55 @@ object ActivityRows {
         return total != null
     }
 
+    private fun rowKey(set: SetOfRows, row: Row) = when (set.filter) {
+        1 -> listOf(row.agent)
+        3 -> listOf(row.model)
+        else -> listOf(row.agent, row.id, row.kind)
+    }
+
     @JvmStatic fun render(a: Main, list: LinearLayout, set: SetOfRows, s: Selection, offset: Int, insert: Int) {
-        val limit = if (set.preview) PREVIEW else PER_PAGE
+        // The end of a live cycle advances on every sync. Its start identifies the
+        // slice; manual and automatic rankings have independent pagination.
+        val cut = if (set.preview) ReadingState.Cut(0, if (set.shortWindow) 1 else 0, set.from)
+            else ReadingState.Cut(1, a.scope, set.from, a.hour, set.filter, a.metric)
+        val place = a.reading.place(cut)
+        val anchor = place.anchor?.mark?.key.takeIf { !set.preview && offset == 0 }
+        val limit = when {
+            set.preview -> PREVIEW
+            offset == 0 -> place.depth
+            else -> maxOf(PER_PAGE, place.depth - offset)
+        }
         val sql = set.rank(s.column(), offset, if (set.preview) limit else limit + 1, a.p.t)
         a.s.db.rawQuery(sql, set.args).use { c ->
             var slot = insert
+            var found = false
             while (c.moveToNext() && c.position < limit) {
-                val item = item(a, set, s, Row(c))
+                val row = Row(c)
+                val key = rowKey(set, row)
+                if (key == anchor) found = true
+                val item = item(a, set, s, row)
+                item.setTag(R.id.reading_position, ReadingState.Mark(cut, key, offset + c.position))
                 list.addView(item, slot++, LinearLayout.LayoutParams(-1, -2))
             }
+            if (!set.preview) place.depth = maxOf(place.depth, offset + limit)
             if (!set.preview && c.count > limit) {
+                if (anchor != null && !found) {
+                    // An insertion may push the anchor across the batch boundary.
+                    // Look up its new rank before inflating more Views. If removed,
+                    // keep the loaded depth and restore the old ordinal instead.
+                    val rest = set.rank(s.column(), limit, -1, a.p.t)
+                    val extra = a.s.db.rawQuery(rest, set.args).use tailQuery@ { tail ->
+                        while (tail.moveToNext()) {
+                            if (rowKey(set, Row(tail)) == anchor) return@tailQuery (tail.position / PER_PAGE + 1) * PER_PAGE
+                        }
+                        0
+                    }
+                    if (extra > 0) {
+                        place.depth = limit + extra
+                        render(a, list, set, s, limit, slot)
+                        return
+                    }
+                }
                 val more = link(a, "Mostrar mais") {
                     if (slot < list.childCount && list.getChildAt(slot).tag == "usage-more") {
                         list.removeViewAt(slot)
@@ -757,40 +797,6 @@ object ActivityRows {
             }
             body.addView(more, -1, -2)
         }
-    }
-
-    @JvmStatic fun rename(a: Main, set: SetOfRows, row: Row) {
-        val input = EditText(a)
-        input.setSingleLine()
-        input.filters = arrayOf(InputFilter.LengthFilter(42))
-        input.setText(alias(a, row.agent, row.id))
-        input.setSelection(input.length())
-        input.hint = "Vazio restaura o nome original"
-        input.setTextColor(a.fg)
-        input.setHintTextColor(a.muted)
-        input.setBackgroundColor(a.panel)
-        input.isSaveEnabled = false
-        input.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-        input.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO
-        input.imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_DONE
-        input.setPadding(a.dp(20), a.dp(14), a.dp(20), a.dp(14))
-        val dialog = a.alert().setTitle("Apelido local").setView(input)
-            .setNegativeButton("Cancelar", null).setPositiveButton("Salvar") { _, _ ->
-                if (!a.open) return@setPositiveButton
-                val raw = input.text.toString()
-                val value = safe(raw)
-                if (value.isEmpty() && raw.isNotBlank()) {
-                    Toast.makeText(a, "Escolha um apelido sem dados privados.", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                val k = key(row.agent, row.id)
-                val edit = a.s.pref.edit()
-                if (value.isEmpty()) edit.remove(k) else edit.putString(k, value)
-                edit.apply()
-                a.show()
-            }.create()
-        a.showDialog(dialog)
-        input.requestFocus()
     }
 
     @JvmStatic fun dates(a: Main) {

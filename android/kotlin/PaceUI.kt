@@ -103,7 +103,29 @@ object PaceUI {
         return view
     }
 
-    @JvmStatic fun sheet(a: Main, name: String, content: LinearLayout, subtitle: String? = null) {
+    /** Refresh this sheet only. Coalesce deadlines crossed together; never start a sync. */
+    fun deadlines(a: Main, body: View, times: List<Long>, update: () -> Unit) {
+        val owner = a.dialog ?: return
+        val session = a.epoch
+        val due = times.distinct().sorted()
+        val timer = object : Runnable, View.OnAttachStateChangeListener {
+            var index = 0
+            override fun run() {
+                if (!a.open || a.epoch != session || a.dialog !== owner || !owner.isShowing) return
+                val now = a.now()
+                val before = index
+                while (index < due.size && due[index] <= now) index++
+                if (before != index) update()
+                if (index < due.size) body.postDelayed(this, (due[index] - now) * 1000L)
+            }
+            override fun onViewAttachedToWindow(v: View) = run()
+            override fun onViewDetachedFromWindow(v: View) { v.removeCallbacks(this) }
+        }
+        body.addOnAttachStateChangeListener(timer)
+        if (body.isAttachedToWindow) timer.run()
+    }
+
+    @JvmStatic fun sheet(a: Main, name: String, content: LinearLayout, subtitle: String? = null): TextView {
         val theme = if (a.dark) android.R.style.Theme_Material_Dialog_NoActionBar else android.R.style.Theme_Material_Light_Dialog_NoActionBar
         val dialog = Dialog(a, theme)
         val panel = a.box(false)
@@ -136,6 +158,7 @@ object PaceUI {
             setLayout(minOf(a.dp(540), a.windowManager.currentWindowMetrics.bounds.width()), -2)
         }
         a.showDialog(dialog)
+        return title
     }
 
     @JvmStatic fun choice(a: Main, name: String, options: Array<String>, selected: Int, fn: IntConsumer) {

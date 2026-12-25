@@ -82,6 +82,7 @@ internal object Palettes {
                 PaceUI.gap(a, row, 8)
                 row.addView(a.label("✓", 18, a.accent))
             }
+            for (j in 0 until row.childCount) row.getChildAt(j).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             SessionViews.action(row)
             a.touch(row, if (selected) a.tint else Color.TRANSPARENT, 17) {
                 a.dialog?.dismiss()

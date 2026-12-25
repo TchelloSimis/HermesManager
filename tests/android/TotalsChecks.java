@@ -50,6 +50,7 @@ final class TotalsChecks {
             View v=open(a,set,8,false);amount(v,"US$ 67,80");String first=copy(v);
             for(String word:new String[]{"até 18:30","650","US$ 0,10","100.000.000","98,0%","315.000","6,7%"})
                 assertTrue(first,first.contains(word));
+            assertTrue(first,first.contains("Entrada total"));assertFalse(first.contains("Tokens de entrada"));
             assertFalse(first.contains("Cache gravado"));n.write(v,"totals");
             tap(v,"input");assertTrue(copy(v).contains("98.000.000"));assertFalse(copy(v).contains("Demais tokens"));
             tap(v,"output");String full=copy(v);
@@ -63,11 +64,12 @@ final class TotalsChecks {
             assertEquals(options,options.indexOf("Chamadas"),options.lastIndexOf("Chamadas"));
             assertFalse(options.contains("Por chamada"));assertFalse(options.contains("Tokens de entrada"));
             n.write(v,"totals-options");tap(v,"option-3");amount(v,"98.000.000");
-            assertTrue(copy(v).contains("Sem cache"));tap(v,"input");
+            assertTrue(copy(v).contains("Entrada sem cache"));tap(v,"input");
             assertTrue(copy(v).contains("150.769"));tap(v,"metric");tap(v,"option-8");assertEquals(first,copy(v));
             assertEquals(before,a.metric);assertEquals(group,a.group);assertEquals(hour,a.hour);close(a);
             if (!edges) return;
-            v=open(a,set.hour(18),1,false);amount(v,"2.000.000");assertTrue(copy(v).contains("18:00–18:30"));close(a);
+            v=open(a,set.hour(18),1,false);amount(v,"2.000.000");
+            assertTrue(copy(v).contains("Entrada sem cache"));assertTrue(copy(v).contains("18:00–18:30"));close(a);
             db.execSQL("UPDATE ledger SET pp=0.5");v=open(a,set,7,true);amount(v,"0,5%");assertFalse(copy(v).contains("Por chamada"));close(a);
             add(db,at+60,"chat",2,20,10,5,5,null);
             db.execSQL("UPDATE ledger SET model='outro',rd=NULL WHERE t=?",new Object[]{at+60});

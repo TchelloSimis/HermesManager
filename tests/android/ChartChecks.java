@@ -77,6 +77,14 @@ final class ChartChecks {
         send(ACTION_CANCEL,"4",x1);assertEquals(after,plot.getWindowStart());
         send(ACTION_DOWN,"4",x0);send(ACTION_MOVE,"4",x1);send(ACTION_UP,"4",x1);
         assertEquals(after-.2*window,plot.getWindowStart(),3);assertEquals(window,span());
+        // Reverse only on release, then send the same displacement without any MOVE.
+        send(ACTION_DOWN,"4",x0);send(ACTION_MOVE,"4",x1);send(ACTION_UP,"4",x(.3));
+        assertEquals(after,plot.getWindowStart(),3);
+        send(ACTION_DOWN,"4",x0);send(ACTION_UP,"4",x1);
+        assertEquals(after-.2*window,plot.getWindowStart(),3);
+        long held=plot.getWindowStart();
+        send(ACTION_DOWN,"4",x0);send(ACTION_MOVE,"4",x(.3));send(ACTION_CANCEL,"4",x1);
+        assertEquals(held,plot.getWindowStart());assertEquals(window,span());
         assertEquals(note,plot.getContentDescription());assertEquals(state,plot.getStateDescription());
         twice();assertEquals(first,plot.getWindowStart());assertEquals(original,span());
         assertEquals(page,a.page);assertEquals(day,a.day);assertEquals(filter,a.hour);assertNull(a.dialog);

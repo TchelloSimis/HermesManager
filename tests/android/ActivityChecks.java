@@ -141,7 +141,7 @@ final class ActivityChecks {
         assertFalse(d.drag);assertEquals(1f,d.active,0);assertTrue(hours.drag);
         n.send(ACTION_CANCEL,x,gy);NativeRender.settle();assertEquals(-1,a.hour);assertEquals(-1,hours.cursor);
         n.reveal(NativeRender.find(a.body,"Agentes"));drag(n,n.rows().get(0),.36f,ACTION_UP);
-        assertEquals(0,a.group);assertEquals(18,n.rows().size());assertSame(d,a.dock);assertEquals(1,d.active,0);
+        assertEquals(0,a.group);assertEquals(36,n.rows().size());assertSame(d,a.dock);assertEquals(1,d.active,0);
         a.hour=18;refresh(a,2);
         for(int group:new int[]{1,2,3}){
             View total=a.body.findViewWithTag("usage-total");n.reveal(total);drag(n,total,-.36f,ACTION_UP);
@@ -245,6 +245,8 @@ final class ActivityChecks {
             assertNull(ActivityRows.Selection.shortWindow(a,AT,AT+300).total);
             a.s.pref.edit().putString(alias,"Plano de aula").apply();
             ActivityRows.shortRanking(a,from,until);NativeRender.settle();
+            View day=a.body.findViewWithTag("short-day");assertNotNull(day);
+            assertEquals("Ver conversas de "+a.date(MIDNIGHT,"dd/MM")+" em Atividade",day.getContentDescription().toString());
             View first=a.body.findViewWithTag("short-row");assertNotNull(first);
             assertEquals("Plano de aula",NativeRender.title(first));
             assertTrue(first.isFocusable());assertTrue(first.getHeight()>=a.dp(48));
@@ -308,6 +310,13 @@ final class ActivityChecks {
             for(int i=0;i<values.length;i++){
                 refresh(a,i);Explore plot=graph(a);assertEquals(values[i],plot.amount(AT),0);
                 assertTrue(plot.describe(AT).contains(ActivityRows.METRICS[i]));
+                if(i==1) {
+                    assertEquals("Entrada sem cache",plot.activity.unit);
+                    View first=a.body.findViewWithTag("usage-row");NativeRender.press(first);
+                    TextView value=a.dialog.getWindow().getDecorView().findViewWithTag("session-amount");
+                    assertTrue(value.getContentDescription().toString().startsWith("Entrada sem cache: "));
+                    a.dialog.dismiss();NativeRender.settle();
+                }
                 assertTrue(plot.activity.untimed);assertTrue(Double.isNaN(plot.amount(AT-3600)));
             }
             refresh(a,5);assertTrue(graph(a).describe(AT).contains("soma parcial"));

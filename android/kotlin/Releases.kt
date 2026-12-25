@@ -316,6 +316,8 @@ object Releases {
             gravity = android.view.Gravity.CENTER_VERTICAL
             setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10))
             contentDescription = "Atualizações"
+            ReadingState.setting(this, "Atualizações")
+            SessionViews.action(this)
             a.touch(this, a.panel, 20) {
                 if (settings(a)) PaceUI.sheet(a, "Atualizações", Panel(a))
             }
@@ -369,7 +371,11 @@ object Releases {
             labels.addView(latest, -1, -2)
             callout.background = a.shape(a.tint, 20)
             callout.setPadding(a.dp(14), a.dp(10), a.dp(8), a.dp(10))
-            a.flex(callout, labels)
+            val stack = a.narrow() || a.large()
+            if (stack) {
+                callout.orientation = VERTICAL
+                callout.addView(labels, -1, -2)
+            } else a.flex(callout, labels)
             open = Controls.action(a, "GitHub ↗", false) {
                 val url = target
                 paint()
@@ -382,13 +388,10 @@ object Releases {
                 }
             }
             open.contentDescription = "Ver versão no GitHub"
-            callout.addView(open)
+            callout.addView(open, if (stack) -1 else -2, -2)
             addView(callout, -1, -2)
-            val versions = a.box(true)
+            val versions = SessionViews.pair(a, a.label("Versão instalada", 16, a.fg), installed)
             versions.minimumHeight = a.dp(56)
-            a.flex(versions, a.label("Versão instalada", 16, a.fg))
-            installed.maxWidth = a.dp(132)
-            versions.addView(installed)
             addView(versions, -1, -2)
             automatic.text = "Busca automática"
             automatic.setTextColor(a.fg)
@@ -449,8 +452,9 @@ object Releases {
             var text = when {
                 !valid -> "Versão instalada não reconhecida."
                 flight != null -> "Verificando…"
+                error.isNotEmpty() && target != null && at > 0 -> "$error\nVersão confirmada em $stamp."
                 error.isNotEmpty() -> error
-                at <= 0 || !stable(p.getString("tag", null)) -> ""
+                at <= 0 || !stable(p.getString("tag", null)) -> "Ainda não consultado"
                 target != null -> "Última busca · $stamp"
                 else -> "Em dia · $stamp"
             }

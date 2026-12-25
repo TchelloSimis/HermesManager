@@ -35,7 +35,6 @@ internal class TotalsSheet(
     private fun key(i: Int) = when (i) {
         API_COST -> ApiCost.LABEL
         WEEKLY -> "Uso semanal estimado"
-        INPUT -> "Entrada sem cache"
         else -> ActivityRows.METRICS[i]
     }
     private fun available(i: Int) = when (i) {
@@ -44,9 +43,14 @@ internal class TotalsSheet(
         EVENTS -> set.events
         else -> known(i)
     }
+    private val subtotal = shares && !set.shortWindow && row.partialShare
     private fun value(i: Int) = when (i) {
         API_COST -> ApiCost.usd(row.usd)
-        WEEKLY -> if (available(i)) ActivityRows.weekly(a, row.pp) else "—"
+        WEEKLY -> when {
+            available(i) -> ActivityRows.weekly(a, row.pp)
+            subtotal -> row.subtotalLabel(a)
+            else -> "—"
+        }
         EVENTS -> count(values[CALLS])
         else -> row.value(i, false)
     }
@@ -94,7 +98,8 @@ internal class TotalsSheet(
         choices.removeAllViews()
         facts.removeAllViews()
         facts.setPadding(0, 0, 0, 0)
-        val caption = key(metric)
+        val limited = metric == WEEKLY && subtotal
+        val caption = if (limited) "${key(metric)} · subtotal" else key(metric)
         val amount = value(metric)
         val card = a.box(false)
         val line = a.box(true)
@@ -108,7 +113,7 @@ internal class TotalsSheet(
             big.text = SpannableString(amount).apply { setSpan(RelativeSizeSpan(.67f), 0, 3, 0) }
         }
         big.setAutoSizeTextTypeUniformWithConfiguration(12, size, 1, TypedValue.COMPLEX_UNIT_SP)
-        big.maxLines = 1
+        big.maxLines = if (limited) 2 else 1
         card.addView(big, -1, -2)
         card.tag = "totals-metric"
         val pad = a.dp(if (a.narrow()) 14 else 18)
@@ -117,13 +122,14 @@ internal class TotalsSheet(
         val missing = !available(metric)
         val note = when {
             !missing -> ""
+            limited -> "Estimativa completa indisponível"
             metric == API_COST -> "Sem preço ou dados suficientes"
             else -> "Estimativa indisponível"
         }
         if (missing) card.addView(a.label(note, 14, a.fg), -1, -2)
         if (!set.events) {
             for (i in intArrayOf(WEEKLY, API_COST, INPUT, OUTPUT, READ, WRITE, REASON, CALLS)) {
-                if (i == metric || (i != initial && !available(i))) continue
+                if (i == metric || (i != initial && !available(i) && !(i == WEEKLY && subtotal))) continue
                 val item = SessionViews.pair(a, a.label(key(i), 15, a.fg), label(value(i), 15, 570, a.accent))
                 item.tag = "totals-option-$i"
                 item.setPadding(a.dp(8), a.dp(4), a.dp(8), a.dp(4))
@@ -145,7 +151,12 @@ internal class TotalsSheet(
         }
         val arrow = SessionViews.Fold(a)
         line.addView(arrow, a.dp(24), a.dp(24))
-        card.contentDescription = "$caption: ${if (missing) note else amount}. Alterar métrica"
+        val spoken = when {
+            limited -> "$amount. $note"
+            missing -> note
+            else -> amount
+        }
+        card.contentDescription = "$caption: $spoken. Alterar métrica"
         card.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         SessionViews.action(card)
         arrow.expanded(card, false)
@@ -194,7 +205,7 @@ internal class TotalsSheet(
 
     private fun section(input: Boolean) {
         val id = if (input) "totals-input" else "totals-output"
-        val title = if (input) "Tokens de entrada" else key(OUTPUT)
+        val title = if (input) "Entrada total" else key(OUTPUT)
         val part = if (input) READ else REASON
         // inp excludes both cache counters. Reasoning, in contrast, is part of outp.
         val total = if (input) {
@@ -221,7 +232,7 @@ internal class TotalsSheet(
             extras.addView(line, -1, -2)
         }
         if (input) {
-            detail("Sem cache", value(INPUT))
+            detail(key(INPUT), value(INPUT))
             detail(key(WRITE), value(WRITE))
         } else if (denominator != null) detail("Demais tokens", count(values[OUTPUT] - values[REASON]))
         val expandable = extras.childCount > 0

@@ -45,7 +45,7 @@ public class NativeRender {
         assertTrue(app.getSharedPreferences("link",Context.MODE_PRIVATE).edit().clear().commit());
         if(n.equals("390cost")) app.getSharedPreferences("link",Context.MODE_PRIVATE)
             .edit().putBoolean("subscription_only",true).apply();
-        profile=n;int w=Integer.parseInt(n.substring(0,3)),h=w==390?844:720;float font=n.endsWith("large")?1.5f:1f;
+        profile=n;int w=Integer.parseInt(n.substring(0,3)),h=w==390?844:720;float font=n.endsWith("double")?2f:n.endsWith("large")?1.5f:1f;
         RuntimeEnvironment.setQualifiers("pt-rBR-w"+w+"dp-h"+h+"dp-port-"+(night?"night":"notnight")+"-mdpi");
         RuntimeEnvironment.setFontScale(font);
         Intent intent=new Intent(RuntimeEnvironment.getApplication(),PaceFixture.class).putExtra("violet",violet);
@@ -315,7 +315,7 @@ public class NativeRender {
         reveal(find(a.body,"Conversas"));
         for(int i:new int[]{1,2,3,0}){
             String tab=new String[]{"Conversas","Agentes","Rotinas","Modelos"}[i];click(tab);assertEquals(i,a.group);total();
-            List<View> list=rows();assertEquals(new int[]{18,5,10,3}[i],list.size());
+            List<View> list=rows();assertEquals(new int[]{45,5,10,3}[i],list.size());
             if(i==2)assertEquals(ROUTINE,title(list.get(0)));
             if(i==1)assertEquals("Aurora",title(list.get(0)));
             if(i==3)assertTrue(Arrays.asList(MODELS).contains(title(list.get(0))));
@@ -420,7 +420,8 @@ public class NativeRender {
     static final class HeldStore extends Store {
         final java.util.concurrent.CountDownLatch started=new java.util.concurrent.CountDownLatch(1);
         final java.util.concurrent.CountDownLatch release=new java.util.concurrent.CountDownLatch(1);
-        int syncs,inferences,loads;
+        int syncs,inferences,loads,miniMode;
+        java.util.concurrent.CountDownLatch holdMini=new java.util.concurrent.CountDownLatch(0);
         HeldStore(Main m){super(m);}
         @Override public JSONObject call(String op,String job,JSONObject pair)throws Exception {
             assertEquals("sync",op);assertNull(pair);syncs++;started.countDown();
@@ -429,7 +430,14 @@ public class NativeRender {
         }
         @Override public Pace load(){loads++;return super.load();}
         @Override public boolean hasMini(){return true;}
-        @Override public float[][] mini(float[] input){inferences++;return new float[][]{{1,2,4},{6,9,11},{9,17,20}};}
+        @Override public float[][] mini(float[] input){
+            inferences++;
+            try{assertTrue(holdMini.await(8,java.util.concurrent.TimeUnit.SECONDS));}
+            catch(InterruptedException stop){throw new AssertionError(stop);}
+            if(miniMode==1)throw new IllegalStateException("synthetic");
+            if(miniMode==2)return new float[][]{{11,11,11},{49,50,50},{95,96,96}};
+            return new float[][]{{1,2,4},{6,9,11},{9,17,20}};
+        }
         @Override public float[][] weeklyMini(float[] input,int hours){
             assertEquals(48,hours);inferences++;
             float[][] rows = new float[175][3];
@@ -473,6 +481,40 @@ public class NativeRender {
         assertTrue(line.getContentDescription().toString().contains(peak));
         return line;
     }
+    private static void visibleInk(int ink,int paper) {
+        assertEquals(255,Color.alpha(ink));
+        double lo=Color.luminance(ink),hi=Color.luminance(paper);
+        double ratio=(Math.max(lo,hi)+.05)/(Math.min(lo,hi)+.05);
+        assertTrue(Integer.toHexString(ink)+" on "+Integer.toHexString(paper)+": "+ratio,ratio>=3);
+    }
+    private void calendarInk(CalendarGrid grid,double peak) {
+        Bitmap tile=Bitmap.createBitmap(44,44,Bitmap.Config.ARGB_8888);
+        Canvas c=new Canvas(tile);
+        Explore bars=ActivityChecks.graph(a);
+        int previous=a.hour;
+        try {
+            for(int mode:new int[]{1,2})for(int palette=0;palette<=7;palette++) {
+                a.s.pref.edit().putInt("appearance",mode).putInt("pace_palette",palette).apply();a.palette();
+                for(int i=0;i<=100;i++) {
+                    grid.tile(c,22,22,20,peak*i/100,true,false);
+                    visibleInk(grid.paint.getColor(),tile.getPixel(22,22));
+                }
+                grid.tile(c,22,22,20,-1,false,false);visibleInk(grid.paint.getColor(),a.bg);
+                // First column predates this history. Sample the dot, not the selection stroke.
+                visibleInk(dayColor(grid,grid.first),a.bg);
+                a.hour=17;Bitmap b=draw(bars);
+                try {
+                    int y=(int)bars.bottom-4;
+                    int context=b.getPixel((int)bars.x(MIDNIGHT+18*3600+1800),y);
+                    visibleInk(context,a.panel);assertNotEquals(a.accent,context);
+                    assertEquals(a.accent,b.getPixel((int)bars.x(MIDNIGHT+17*3600+1800),y));
+                } finally {b.recycle();}
+            }
+        } finally {
+            a.hour=previous;tile.recycle();
+            a.s.pref.edit().remove("appearance").remove("pace_palette").apply();a.palette();
+        }
+    }
     @Test public void calendarScale() throws Exception {
         start("320heatlarge",false,false);
         a.p.hourly.clear();a.s.epoch=Screen.start(DAY-5);
@@ -485,6 +527,7 @@ public class NativeRender {
         assertNotEquals(dayColor(grid,DAY-2),dayColor(grid,DAY-3));
         int low=dayColor(grid,DAY-4),zero=dayColor(grid,DAY-5);
         assertNotEquals(zero,low);assertTrue(grid.partial((int)(DAY-grid.first)));
+        calendarInk(grid,20.5);
         write(a.dock,"calendar-peak");
         View legend=calendarLegend("20,5%");press(legend);
         TextView help=a.dialog.findViewById(android.R.id.message);
@@ -524,6 +567,15 @@ public class NativeRender {
             if(scenario==0)assertEquals(1.,day.total,0.);
         }
     }
+    private void checkSubtotal(String expected) {
+        click("Totais do período   ›");View body=a.dialog.findViewById(android.R.id.content);
+        TextView amount=body.findViewWithTag("totals-amount");
+        assertEquals(expected,amount.getText().toString());
+        assertTrue(sheetText(body).contains("Estimativa completa indisponível"));
+        assertTrue(body.findViewWithTag("totals-metric").getContentDescription().toString().contains(expected));
+        assertFalse(sheetText(body).contains("Por chamada"));
+        a.dialog.dismiss();settle();
+    }
     @Test public void resetActivity() throws Exception {
         start("390reset",true,true);
         a.go(1);settle();a.scope=Screen.DAY;a.day=DAY;a.hour=-1;a.group=0;
@@ -543,6 +595,9 @@ public class NativeRender {
         assertEquals(subtotal,((TextView)a.dialog.findViewById(android.R.id.content).findViewWithTag("session-amount")).getText().toString());
         a.dialog.dismiss();settle();
         assertEquals(subtotal,((TextView)a.body.findViewWithTag("usage-total")).getText().toString());
+        checkSubtotal(subtotal);
+        a.hour=18;ActivityChecks.refresh(a,ActivityRows.WEEKLY);checkSubtotal(subtotal);
+        a.hour=-1;
         assertTrue(Double.isNaN(new ActivityRows.Selection(a,MIDNIGHT,NOW,false).total.pp));
         a.p.t=MIDNIGHT+19*3600;
         a.s.db.execSQL("UPDATE ledger SET first_at=?,last_at=? WHERE task='auxiliar'",new Object[]{a.p.t+1,a.p.t+60});
@@ -550,16 +605,28 @@ public class NativeRender {
         String pending=subtotal.replace(" parcial"," até "+a.date(a.p.t,"HH:mm"));
         assertEquals(pending,((TextView)a.body.findViewWithTag("usage-value")).getText().toString());
         assertEquals(pending,((TextView)a.body.findViewWithTag("usage-total")).getText().toString());
+        checkSubtotal(pending);
         a.body.findViewWithTag("usage-row").performClick();settle();
         assertEquals(pending,((TextView)a.dialog.findViewById(android.R.id.content).findViewWithTag("session-amount")).getText().toString());
         a.dialog.dismiss();settle();
         a.s.db.execSQL("UPDATE ledger SET first_at=?,last_at=? WHERE task='auxiliar' AND outp=23843",new Object[]{a.p.t-60,a.p.t});
         ActivityChecks.refresh(a,ActivityRows.WEEKLY);
         assertEquals(subtotal,((TextView)a.body.findViewWithTag("usage-value")).getText().toString());
+        a.s.db.execSQL("UPDATE ledger SET pp=0 WHERE task='principal'");
+        ActivityChecks.refresh(a,ActivityRows.WEEKLY);checkSubtotal(ActivityRows.weekly(a,0)+" parcial");
         a.s.db.execSQL("UPDATE ledger SET pp=NULL");
         ActivityChecks.refresh(a,ActivityRows.WEEKLY);
         assertNotNull(a.body.findViewWithTag("usage-row"));assertNull(a.body.findViewWithTag("activity-hours"));
         assertEquals("—",((android.widget.TextView)a.body.findViewWithTag("usage-value")).getText().toString());
+        click("Totais do período   ›");View sheet=a.dialog.findViewById(android.R.id.content);
+        assertEquals("—",((TextView)sheet.findViewWithTag("totals-amount")).getText().toString());
+        a.dialog.dismiss();settle();
+        // Restore the seeded weekly cycle: the reset fixture deliberately put
+        // these rows before its last renewal.
+        a.p=a.s.load();a.forecast=Projection.make(a.p,a.q);
+        a.go(0);settle();assertTrue(sheetText(a.body).contains("Em Ver tudo, escolha outra métrica"));
+        click("Ver toda a atividade do ciclo");assertEquals(Screen.CYCLE,a.scope);
+        assertFalse(sheetText(a.body).contains("Em Ver tudo"));assertNotNull(a.body.findViewWithTag("usage-metric"));
     }
     @Test public void preferences() throws Exception {
         start("390prefs",true,false);
@@ -619,7 +686,11 @@ public class NativeRender {
         if (a.forecast.riskAt != a.forecast.centralAt) assertTrue(sheetText(sheet).contains("Fim com uso alto"));
         write(sheet,"risk");
         a.dialog.dismiss();settle();a.render(false);settle();
-        a.displayTime=NOW+901;sheet=forecastDialog();
+        a.displayTime=NOW+900;sheet=forecastDialog();
+        int attempts=a.refreshes;
+        assertNotNull(sheet.findViewWithTag("forecast-range"));
+        a.displayTime++;org.robolectric.shadows.ShadowLooper.idleMainLooper(1100,java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertSame(sheet,a.dialog.findViewById(android.R.id.content));assertEquals(attempts,a.refreshes);
         assertTrue(sheetText(sheet).contains("Leitura desatualizada"));
         assertNull(sheet.findViewWithTag("forecast-range"));assertNotNull(find(sheet,"Atualizar"));
         a.dialog.dismiss();settle();a.displayTime=NOW;
@@ -655,6 +726,157 @@ public class NativeRender {
         assertTrue(full,full.contains("Previsão das 14:03") && full.contains("98%"));
         write(sheet,"details");a.dialog.dismiss();settle();
         sheet=forecastDialog();assertEquals(summary,sheetText(sheet));a.dialog.dismiss();settle();
+        a.displayTime=at+900;sheet=forecastDialog();press(find(sheet,"Detalhes"));
+        a.displayTime++;org.robolectric.shadows.ShadowLooper.idleMainLooper(1100,java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertTrue(sheetText(sheet),sheetText(sheet).contains("Previsão das 14:03"));
+        assertNull(sheet.findViewWithTag("forecast-range"));assertNotNull(find(sheet,"Atualizar"));
+        a.dialog.dismiss();settle();
+    }
+    @Test public void planWindowExpiry() throws Exception {
+        start("320expirylarge",false,false);
+        int attempts=a.refreshes;
+        for(boolean shortFirst:new boolean[]{true,false}) {
+            a.displayTime=NOW;
+            long weekly=NOW+(shortFirst?6:3),brief=NOW+(shortFirst?3:6);
+            a.p=new Pace();a.p.add(NOW-300,20,weekly);a.p.add(NOW,31,weekly);
+            TreeMap<Long,Double> history=new TreeMap<>();history.put(NOW-300,100.0);history.put(NOW,96.0);
+            a.five=new FiveHour.Result(NOW,brief,96,false,"",history,new TreeMap<>(),Collections.emptySet());
+            PlanUse.show(a);View body=a.dialog.findViewById(android.R.id.content);
+            press(body.findViewWithTag("plan-calibration"));
+            if(shortFirst)press(body.findViewWithTag("plan-short"));
+            a.displayTime=NOW+3;org.robolectric.shadows.ShadowLooper.idleMainLooper(3100,java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertNull(body.findViewWithTag("plan-short"));assertNull(body.findViewWithTag("plan-week"));
+            assertTrue(body.findViewWithTag("plan-calibration").isSelected());
+            assertTrue(sheetText(body),sheetText(body).contains(shortFirst?"Exibindo a semana":"Exibindo as 5 h"));
+            press(body.findViewWithTag("plan-conversations"));
+            assertEquals(shortFirst?"11%":"4%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
+            a.displayTime=NOW+6;org.robolectric.shadows.ShadowLooper.idleMainLooper(3100,java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertTrue(sheetText(body).contains("Sem leitura atual"));assertNull(body.findViewWithTag("plan-observed"));
+            assertEquals(attempts,a.refreshes);a.dialog.dismiss();settle();
+        }
+    }
+    @Test public void shortDestination() throws Exception {
+        start("390shortday",false,false);
+        a.group=3;a.metric=2;a.hour=18;a.day=DAY-1;a.go(1);settle();
+        a.s.pref.edit().putInt("short_usage_metric",0).commit();
+        TreeMap<Long,Double> history=new TreeMap<>();history.put(NOW-300,100.0);history.put(NOW,96.0);
+        a.five=new FiveHour.Result(NOW,NOW+3600,96,false,"",history,new TreeMap<>(),Collections.emptySet());
+        a.shortSelected=true;a.go(0);settle();
+        assertEquals(3,a.group);assertEquals(18,a.hour);
+        View day=a.body.findViewWithTag("short-day");
+        assertEquals("Ver conversas de "+a.date(MIDNIGHT,"dd/MM")+" em Atividade",day.getContentDescription());
+        press(day);assertEquals(1,a.page);assertEquals(DAY,a.day);assertEquals(Screen.DAY,a.scope);
+        assertEquals(-1,a.hour);assertEquals(0,a.group);assertEquals(2,a.metric);
+        assertEquals(0,a.s.pref.getInt("short_usage_metric",-1));assertEquals(0,a.scroll.getScrollY());
+        assertEquals(TITLE,title(rows().get(0)));
+    }
+    private void rotateFixture() {
+        Store seeded=a.s;
+        controller.recreate();a=controller.get();settle();
+        // seed() uses an independent connection, outside the ViewModel's lifetime.
+        if(seeded!=a.s && seeded.db.isOpen())seeded.db.close();
+    }
+    @Test public void readingPosition() throws Exception {
+        start("320returnlarge",false,false);
+        Explore plot=a.body.findViewWithTag("plan-graph");
+        assertTrue(plot.performAccessibilityAction(ChartGesture.ZOOM_IN,null));plot.read(MIDNIGHT+43200);
+        long start=plot.getWindowStart(),end=plot.getWindowEnd(),cursor=plot.cursor;
+        a.go(1);settle();a.day=DAY;a.hour=-1;a.group=0;ActivityChecks.refresh(a,2);
+        a.s.pref.edit().putString(ActivityRows.key(agent(34),id(34)),"Oficina")
+            .putString(ActivityRows.key(agent(35),id(35)),"Oficina").commit();
+        a.show();settle();click("Mostrar mais");List<View> list=rows();assertEquals(36,list.size());
+        View target=list.get(35);assertEquals("Oficina",title(target));assertEquals(title(list.get(34)),title(target));
+        reveal(target);exposed(target);int[] before=new int[2];target.getLocationOnScreen(before);
+        press(target);press(a.dialog.getWindow().getDecorView().findViewWithTag("session-more"));
+        press(a.dialog.getWindow().getDecorView().findViewWithTag("session-alias"));
+        AlertDialog editor=(AlertDialog)a.dialog;EditText field=(EditText)editor.getCurrentFocus();
+        field.setText("www.invalid.example");press(editor.getButton(AlertDialog.BUTTON_POSITIVE));
+        assertSame(editor,a.dialog);assertTrue(field.hasFocus());assertNotNull(field.getError());
+        assertEquals("www.invalid.example",field.getText().toString());assertFalse(field.isSaveEnabled());
+        assertEquals("Oficina",ActivityRows.alias(a,agent(35),id(35)));
+        press(editor.getButton(AlertDialog.BUTTON_NEGATIVE));
+        assertEquals("Oficina",((TextView)a.dialog.getWindow().getDecorView().findViewWithTag("session-title")).getText().toString());
+        press(a.dialog.getWindow().getDecorView().findViewWithTag("session-alias"));
+        editor=(AlertDialog)a.dialog;field=(EditText)editor.getCurrentFocus();field.setText("Oficina B");
+        a.s.db.execSQL("UPDATE ledger SET outp=900000 WHERE id=?",new Object[]{id(41)});
+        press(editor.getButton(AlertDialog.BUTTON_POSITIVE));assertNull(a.dialog);
+        assertEquals("Oficina B",ActivityRows.alias(a,agent(35),id(35)));
+        assertEquals("Oficina",ActivityRows.alias(a,agent(34),id(34)));
+        target=rows().get(36);assertEquals("Oficina B",title(target));exposed(target);
+        int[] after=new int[2];target.getLocationOnScreen(after);assertEquals(before[1],after[1],2);assertTrue(target.hasFocus());
+        click("Ajustes");View tone=find(a.body,"Paleta");reveal(tone);press(tone);
+        press(a.dialog.getWindow().getDecorView().findViewWithTag("color-2"));
+        assertTrue(find(a.body,"Paleta").hasFocus());
+        rotateFixture();assertEquals(3,a.page);
+        assertEquals(Arrays.asList(0,1,3),a.dock.trail);assertTrue(a.dock.back());settle();
+        assertEquals(1,a.page);assertEquals(DAY,a.day);assertEquals(2,a.metric);
+        target=rows().get(36);assertEquals("Oficina B",title(target));exposed(target);
+        assertTrue(a.dock.back());settle();assertEquals(0,a.page);assertTrue(a.job().isEmpty());
+        plot=a.body.findViewWithTag("plan-graph");assertEquals(start,plot.getWindowStart());
+        assertEquals(end,plot.getWindowEnd());assertEquals(cursor,plot.cursor);assertTrue(plot.selection.isShown());
+        assertTrue(a.dock.back());assertEquals(-1,plot.cursor);assertFalse(a.dock.back());
+    }
+    @Test public void aliasRecreation() throws Exception {
+        start("320aliasdouble",false,false);a.go(1);settle();press(rows().get(0));
+        press(a.dialog.getWindow().getDecorView().findViewWithTag("session-more"));
+        press(a.dialog.getWindow().getDecorView().findViewWithTag("session-alias"));
+        EditText field=(EditText)a.dialog.getCurrentFocus();field.setText("Rascunho");field.setSelection(3);
+        rotateFixture();
+        assertFalse(a.s.pref.contains(ActivityRows.key(agent(0),id(0))));
+        field=(EditText)a.dialog.getCurrentFocus();assertEquals("Rascunho",field.getText().toString());
+        assertEquals(3,field.getSelectionStart());a.dialog.cancel();settle();
+        assertEquals(TITLE,((TextView)a.dialog.getWindow().getDecorView().findViewWithTag("session-title")).getText().toString());
+        String local=ActivityRows.key(agent(0),id(0));assertFalse(a.s.pref.contains(local));
+        press(a.dialog.getWindow().getDecorView().findViewWithTag("session-alias"));
+        field=(EditText)a.dialog.getCurrentFocus();field.setText("www.invalid.example");
+        field.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);settle();
+        assertNotNull(field.getError());assertFalse(a.s.pref.contains(local));
+        field.setText("Laboratório");field.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);settle();
+        assertNull(a.dialog);assertEquals("Laboratório",a.s.pref.getString(local,null));
+        press(rows().get(0));press(a.dialog.getWindow().getDecorView().findViewWithTag("session-more"));
+        press(a.dialog.getWindow().getDecorView().findViewWithTag("session-alias"));
+        field=(EditText)a.dialog.getCurrentFocus();field.setText("");
+        press(((AlertDialog)a.dialog).getButton(AlertDialog.BUTTON_POSITIVE));
+        assertFalse(a.s.pref.contains(local));assertEquals(TITLE,title(rows().get(0)));
+    }
+    @Test public void replyDuringGesture() throws Exception {
+        start("320replylarge",false,false);a.s.db.close();HeldStore store=new HeldStore(a);a.s=store;
+        a.go(3);settle();int reads=a.refreshes;
+        a.miniResult="Mini verificado · 12 ms";a.show();settle();View test=find(a.body,"Testar Chronos-3 Mini");
+        assertTrue(sheetText(test).contains("12 ms"));assertTrue(sheetText(test).contains("Testar novamente"));
+        assertFalse(sheetText(test).contains("›"));reveal(test);exposed(test);
+        Dock d=a.dock;float w=d.deck.getWidth(),x=w*.28f,y=ActivityChecks.y(a,test);
+        send(MotionEvent.ACTION_DOWN,x,y);send(MotionEvent.ACTION_MOVE,x+.4f*w,y);
+        assertTrue(d.drag);String key=UUID.randomUUID().toString();a.s.pref.edit().putString("job",key).commit();
+        a.gatewayResult(true,new JSONObject().put("job","rejected"),key,a.epoch);
+        assertTrue(a.job().isEmpty());assertSame(d,a.dock);assertTrue(d.touching);
+        send(MotionEvent.ACTION_MOVE,x+.12f*w,y);send(MotionEvent.ACTION_CANCEL,x,y);settle();
+        assertEquals(3,a.page);assertEquals(0,store.inferences);assertEquals(reads,a.refreshes);
+        store.holdMini=new java.util.concurrent.CountDownLatch(1);
+        try {
+            test=find(a.body,"Testar Chronos-3 Mini");assertTrue(test.performClick());a.testMini();
+            settle();assertTrue(a.testing);assertFalse(find(a.body,"Testar Chronos-3 Mini").isEnabled());
+            d=a.dock;send(MotionEvent.ACTION_DOWN,x,y);send(MotionEvent.ACTION_MOVE,x+.4f*w,y);
+        } finally {store.holdMini.countDown();}
+        a.worker.submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);settle();
+        assertSame(d,a.dock);assertTrue(d.drag);assertFalse(a.testing);assertEquals(1,store.inferences);
+        send(MotionEvent.ACTION_CANCEL,x,y);settle();assertEquals(3,a.page);assertEquals(reads,a.refreshes);
+        test=find(a.body,"Testar Chronos-3 Mini");assertTrue(test.isEnabled());
+        assertTrue(sheetText(test).contains("Saída divergente"));assertTrue(sheetText(test).contains("Testar novamente"));
+        store.miniMode=1;
+        press(test);a.worker.submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);settle();assertEquals(2,store.inferences);
+        test=find(a.body,"Testar Chronos-3 Mini");assertTrue(sheetText(test).contains("Mini indisponível"));
+        assertTrue(sheetText(test).contains("Testar novamente"));store.miniMode=2;
+        press(test);a.worker.submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);settle();assertEquals(3,store.inferences);
+        test=find(a.body,"Testar Chronos-3 Mini");assertTrue(sheetText(test).contains(" ms"));
+        assertTrue(sheetText(test).contains("Testar novamente"));assertFalse(sheetText(test).contains("›"));
+        a.message="Coleta incompleta";a.show();settle();
+        View computer=find(a.body,"Computador");assertTrue(sheetText(computer).contains("Última sincronização completa"));
+        assertTrue(sheetText(computer).contains(a.message));a.message="";a.show();settle();
+        assertFalse(sheetText(find(a.body,"Computador")).contains("Coleta incompleta"));
+        click("Privacidade");android.app.Dialog sheet=a.dialog;d=a.dock;
+        a.gatewayResult(false,null,"",a.epoch);settle();assertSame(d,a.dock);assertSame(sheet,a.dialog);
+        sheet.dismiss();settle();assertNotSame(d,a.dock);assertEquals(reads,a.refreshes);
     }
     @Test public void periodTotals() throws Exception { start("390totals",true,true); TotalsChecks.run(this,true); }
     @Test public void apiCost() throws Exception { start("390cost",true,false); ApiCostChecks.run(this); }

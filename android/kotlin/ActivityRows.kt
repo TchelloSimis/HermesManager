@@ -339,9 +339,12 @@ object ActivityRows {
         val first = p.used.ceilingKey(set.from) ?: return false
         val last = p.used.floorKey(set.to - 1) ?: return false
         if (first > last || p.used.size < 2) return false
-        if (first < Screen.cycle(p)) {
-            if (last >= Screen.cycle(p) || p.breaks.higher(first)?.let { it <= last } == true) return false
-        }
+        // The ledger stores independently attributed percentage points.
+        // A reset splits meter deltas, not the calendar day's ranked rows.
+        // Never derive a delta by subtracting readings across the boundary.
+        if (first < Screen.cycle(p) && p.breaks.subSet(first, false, last, true).any {
+            p.deadline(it - 1) == p.deadline(it)
+        }) return false
         return true
     }
 
@@ -503,7 +506,7 @@ object ActivityRows {
         } else filters(a, list, set, all, s)
 
         val available = when {
-            percent -> s.shares
+            percent -> s.shares || !set.shortWindow
             s.metric == API_COST -> all != null // Manual mode: unpriced roots stay visible, last.
             else -> s.amount(all).isFinite()
         }
@@ -516,7 +519,9 @@ object ActivityRows {
             }
             list.addView(a.label(reason, 15, a.muted), -1, -2)
         } else {
-            if (percent && !all.pp.isFinite()) list.addView(a.label("Estimativas parciais", 14, a.muted), -1, -2)
+            if (percent && !s.shares) {
+                list.addView(a.label("Ainda sem estimativas para este período. Selecione outra métrica para ver os totais.", 14, a.muted), -1, -2)
+            } else if (percent && !all.pp.isFinite()) list.addView(a.label("Estimativas parciais", 14, a.muted), -1, -2)
             if (s.metric == API_COST && !all.usd.isFinite()) list.addView(a.label("— Sem preço ou dados suficientes", 14, a.muted), -1, -2)
             if (s.partial(all)) list.addView(a.label("* Soma parcial", 14, a.muted), -1, -2)
             render(a, list, set, s, 0, list.childCount)

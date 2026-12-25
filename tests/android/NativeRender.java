@@ -460,6 +460,21 @@ public class NativeRender {
     private View forecastDialog() {
         Screen.forecast(a);settle();return a.dialog.findViewById(android.R.id.content);
     }
+    @Test public void resetActivity() throws Exception {
+        start("390reset",true,true);
+        a.go(1);settle();a.scope=Screen.DAY;a.day=DAY;a.hour=-1;a.group=0;
+        a.p=new Pace();long reset=MIDNIGHT+19*3600;
+        for(long t=MIDNIGHT;t<=NOW;t+=300)
+            a.p.add(t,t<reset?99:0,t<reset?MIDNIGHT+86400:reset+604800);
+        a.s.db.execSQL("UPDATE ledger SET pp=0.1,origin='assinatura'");
+        ActivityChecks.refresh(a,ActivityRows.WEEKLY);
+        assertNotNull(a.body.findViewWithTag("usage-row"));assertTrue(ActivityChecks.graph(a).activity.shares);
+        assertTrue(((android.widget.TextView)a.body.findViewWithTag("usage-value")).getText().toString().contains("%"));
+        a.s.db.execSQL("UPDATE ledger SET pp=NULL");
+        ActivityChecks.refresh(a,ActivityRows.WEEKLY);
+        assertNotNull(a.body.findViewWithTag("usage-row"));assertNull(a.body.findViewWithTag("activity-hours"));
+        assertEquals("—",((android.widget.TextView)a.body.findViewWithTag("usage-value")).getText().toString());
+    }
     @Test public void preferences() throws Exception {
         start("390prefs",true,false);
         assertFalse(sheetText(a.body).contains("desde a primeira leitura"));

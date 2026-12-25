@@ -104,25 +104,33 @@ object PaceUI {
     }
 
     /** Refresh this sheet only. Coalesce deadlines crossed together; never start a sync. */
-    fun deadlines(a: Main, body: View, times: List<Long>, update: () -> Unit) {
-        val owner = a.dialog ?: return
+    fun deadlines(a: Main, body: View, times: List<Long>, update: () -> Unit): (List<Long>) -> Unit {
+        val owner = a.dialog ?: return {}
         val session = a.epoch
-        val due = times.distinct().sorted()
         val timer = object : Runnable, View.OnAttachStateChangeListener {
-            var index = 0
+            var due = emptyList<Long>()
+            fun replace(times: List<Long>) {
+                val next = times.distinct().sorted()
+                if (due == next) return
+                body.removeCallbacks(this)
+                due = next
+                if (body.isAttachedToWindow) run()
+            }
             override fun run() {
                 if (!a.open || a.epoch != session || a.dialog !== owner || !owner.isShowing) return
                 val now = a.now()
-                val before = index
-                while (index < due.size && due[index] <= now) index++
-                if (before != index) update()
-                if (index < due.size) body.postDelayed(this, (due[index] - now) * 1000L)
+                val crossed = due.firstOrNull()?.let { it <= now } == true
+                due = due.dropWhile { it <= now }
+                due.firstOrNull()?.let { body.postDelayed(this, (it - now) * 1000L) }
+                // The new image may replace the entire schedule during this callback.
+                if (crossed) update()
             }
             override fun onViewAttachedToWindow(v: View) = run()
             override fun onViewDetachedFromWindow(v: View) { v.removeCallbacks(this) }
         }
         body.addOnAttachStateChangeListener(timer)
-        if (body.isAttachedToWindow) timer.run()
+        timer.replace(times)
+        return timer::replace
     }
 
     @JvmStatic fun sheet(a: Main, name: String, content: LinearLayout, subtitle: String? = null): TextView {

@@ -21,12 +21,19 @@ abstract class ChartGesture(private val host: Main) : View(host) {
     }
 
     internal class Range(val from: Long, val to: Long, val cycle: Long,
-                         var start: Double, var span: Double, var cursor: Long = -1L) {
-        fun coordinates() = doubleArrayOf(from.toDouble(), to.toDouble(), cycle.toDouble(), start, span, cursor.toDouble())
+                         var start: Double, var span: Double, var cursor: Long = -1L, var point: Long = -1L) {
+        fun coordinates() = doubleArrayOf(from.toDouble(), to.toDouble(), cycle.toDouble(), start, span,
+            cursor.toDouble(), point.toDouble())
     }
     protected var savedCursor: Long
         get() = range.cursor
-        set(value) { range.cursor = value }
+        set(value) {
+            range.cursor = value
+            if (value < 0) range.point = -1L
+        }
+    protected var savedPoint: Long
+        get() = range.point
+        set(value) { range.point = value }
     private lateinit var range: Range
     private var start = 0.0
     private var span = 1.0
@@ -197,15 +204,31 @@ abstract class ChartGesture(private val host: Main) : View(host) {
     private var tapX = 0f
     private var tapY = 0f
     private var doubleTap = false
-    private val single = Runnable {
-        previousTap = -1
-        if (isShown && isAttachedToWindow) tap(tapX, tapY)
+    private val single = object : Runnable {
+        override fun run() {
+            val owner = host.dockOrNull()
+            if (owner == null || owner.dead || owner.pendingTap !== this@ChartGesture ||
+                !host.open || !isAttachedToWindow || host.dialog != null || host.prompt) return discardTap()
+            // The outgoing page may still be shown, or hidden mid-swipe and
+            // about to return. Only a committed change of page abandons the tap.
+            if (owner.navigating()) {
+                postDelayed(this, 50)
+                return
+            }
+            discardTap()
+            if (isShown) tap(tapX, tapY)
+        }
     }
 
-    private fun discardTap() {
+    internal fun discardTap() {
         removeCallbacks(single)
         previousTap = -1
         doubleTap = false
+        val owner = host.dockOrNull() ?: return
+        if (owner.pendingTap === this) {
+            owner.pendingTap = null
+            owner.invalidate() // wake a plan expiry waiting for this gesture
+        }
     }
 
     private fun finish(cancel: Boolean) {
@@ -274,10 +297,10 @@ abstract class ChartGesture(private val host: Main) : View(host) {
                 downX = e.x
                 downY = e.y
                 cancelled = false
-                doubleTap = previousTap >= 0 && e.eventTime - previousTap in 0L..ViewConfiguration.getDoubleTapTimeout().toLong() &&
+                val second = previousTap >= 0 && e.eventTime - previousTap in 0L..ViewConfiguration.getDoubleTapTimeout().toLong() &&
                     hypot(e.x - tapX, e.y - tapY) <= 2*slop
-                removeCallbacks(single)
-                previousTap = -1
+                discardTap()
+                doubleTap = second
                 rebase(e, -1)
             }
             MotionEvent.ACTION_CANCEL -> finish(true)
@@ -298,6 +321,8 @@ abstract class ChartGesture(private val host: Main) : View(host) {
                         doubleTap -> adjust(RESTORE)
                         // A first click on a zoomed hour would replace this View before the second DOWN.
                         zoomed -> {
+                            host.dock.pendingTap?.discardTap()
+                            host.dock.pendingTap = this
                             previousTap = e.eventTime
                             tapX = e.x
                             tapY = e.y

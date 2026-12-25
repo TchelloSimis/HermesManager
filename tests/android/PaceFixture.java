@@ -33,12 +33,20 @@ public final class PaceFixture extends Main {
         }
         // seed() deliberately closes/reopens the fixture store. A recreated Activity
         // must use its live database, not the original (closed) ViewModel handle.
-        if(!s.db.isOpen())s=new Store(this);
+        if(b!=null && b.getBoolean("retain-transport")){
+            // The new Activity also runs the real worker, never a live transport.
+            s=new NativeRender.HeldStore(this);retainTransport=true;
+        }else if(!s.db.isOpen())s=new Store(this);
         if(b==null)s.pref.edit().clear().putString("url","fixture:offline").putLong("last_sync",NOW).commit();
 
     }
     @Override public void auth(boolean admin){authAttempts++;if(!admin||!canRestart())throw new AssertionError("auth outside restart");}
     void unauthorized(){super.request("restart");}
+    boolean retainTransport;
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);
+        out.putBoolean("retain-transport",retainTransport);
+    }
     void syncWorker(){super.request("sync");}
     @Override public void request(String op){
         if (!op.equals("sync") && !op.equals("status")) throw new AssertionError(op);
@@ -48,6 +56,8 @@ public final class PaceFixture extends Main {
                 JSONObject response=new JSONObject().put("bridge_version",Releases.BUNDLED_BRIDGE).put("service","active").put("enabled",true).put("busy",false).put("checked",NOW).put("uptime",97800).put("work_count",2);
                 gatewayResult(!disconnected,response,job(),epoch);
             }catch(JSONException ex){throw new AssertionError(ex);}
+        }else if(retainTransport && s instanceof NativeRender.HeldStore){
+            syncWorker();
         }else{p=s.load();forecast=Projection.make(p,q);show();}
     }
     // Only synthetic metadata via the same SyncImage protocol as actual usage.

@@ -288,7 +288,7 @@ object Controls {
             val status = if (a.s.claudeCosts()) a.s.estimateStatus else ""
             entry(a, "Uso do plano", status, first = false, last = !mini) { PlanUse.show(a) }
             if (mini) {
-                val result = a.miniResult.removePrefix("Mini verificado · ")
+                val result = if (a.testing) "Testando neste aparelho…" else a.miniResult.removePrefix("Mini verificado · ")
                 val test = entry(a, "Chronos-3 Mini", result,
                     first = false, test = true) { a.testMini() }
                 test.isEnabled = !a.busy && !a.testing

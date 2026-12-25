@@ -104,8 +104,15 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
         readout = reading
         val kept = savedCursor
         if (kept >= 0) {
-            val valid = if (hours) kept in from until minOf(to, a.now())
-                else inCycle(kept) || kept > p.t && future.ceilingKey(kept) != null
+            // A retained week is published before inference. Keep its coordinates,
+            // but never display an old forecast in this provisional view.
+            if (week && kept > p.t && kept <= to && !a.stale() && a.awaitingProjection()) return
+            val valid = when {
+                hours -> kept in from until minOf(to, a.now())
+                inCycle(kept) -> true
+                kept <= p.t -> false
+                else -> projectionAt(kept)?.let { savedPoint < 0 || savedPoint == it.key } == true
+            }
             // The user may have panned away from the cursor. Don't recenter here.
             if (valid) present(kept) else savedCursor = -1L
         }
@@ -457,6 +464,15 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
         c.drawPath(line, b)
     }
 
+    private fun projectionAt(t: Long): Map.Entry<Long, DoubleArray>? {
+        // Never fall back to the floor after the last projected point.
+        if (a.stale()) return null
+        val high = future.ceilingEntry(t) ?: return null
+        val low = future.floorEntry(t)
+        val near = if (low != null && t - low.key < high.key - t) low else high
+        return near.takeIf { abs(it.key - t) <= 900 }
+    }
+
     fun describe(t: Long): String {
         if (activity != null) {
             val amount = if (t >= a.now()) "hora futura"
@@ -474,11 +490,8 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
                 result = "saldo ${a.percent(100 - sample.value)}"
             }
         } else {
-            // Sem teto, o toque já passou do último ponto previsto. Não recuar ao piso.
-            var near = if (a.stale()) null else future.ceilingEntry(t)
-            val low = future.floorEntry(t)
-            if (near != null && low != null && t - low.key < near.key - t) near = low
-            if (near == null || abs(near.key - t) > 900) {
+            val near = projectionAt(t)
+            if (near == null) {
                 result = "sem previsão"
             } else {
                 at = near.key
@@ -498,6 +511,7 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
     private fun present(t: Long) {
         cursor = t
         savedCursor = t
+        savedPoint = if (!hours && t > p.t) projectionAt(t)?.key ?: -1L else -1L
         val value = if (t < 0) "" else describe(t)
         readout?.text = value
         selection?.visibility = if (t < 0) GONE else VISIBLE

@@ -57,6 +57,9 @@ open class Store(ctx: Context) {
         pruneV2()
     }
 
+    // Called only by the serial alias writer, never by the UI thread.
+    open fun commitAlias(edit: SharedPreferences.Editor): Boolean = edit.commit()
+
     fun claudeCosts() = planProvider == "anthropic" && costModel == "claude-v1"
     fun planName() = when (planProvider) {
         "anthropic" -> "Claude · Anthropic"

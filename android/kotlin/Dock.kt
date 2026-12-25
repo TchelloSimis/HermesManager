@@ -63,6 +63,10 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
     @JvmField var swallowed = false
     @JvmField var touching = false
     @JvmField var pendingStatus = false
+    // A zoomed chart owns its first tap until the double-tap deadline. It may
+    // inspect only while its page is current and navigation has come to rest.
+    internal var pendingTap: ChartGesture? = null
+    internal fun navigating() = touching || drag || settle != null || tab(a.page).playing()
     @JvmField var target = -1
     @JvmField var restoreTab = -1
     @JvmField var pageFocus: View? = null
@@ -263,6 +267,7 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
 
     fun stop() {
         dead = true
+        pendingTap?.discardTap()
         clearBack()
         removeCallbacks(status)
         cancelSettle()
@@ -362,6 +367,7 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
     fun finish(n: Int) {
         if (dead) return
         val old = a.page
+        if (old != n) pendingTap?.discardTap()
         a.remember()
         a.page = n
         visit(n)

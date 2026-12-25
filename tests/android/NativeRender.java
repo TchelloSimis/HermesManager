@@ -421,17 +421,30 @@ public class NativeRender {
         final java.util.concurrent.CountDownLatch started=new java.util.concurrent.CountDownLatch(1);
         final java.util.concurrent.CountDownLatch release=new java.util.concurrent.CountDownLatch(1);
         int syncs,inferences,loads,miniMode;
+        boolean incomplete;
+        Pace week;
+        List<long[]> brief;
+        final java.util.concurrent.CountDownLatch miniStarted=new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch fiveStarted=new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch holdMini=new java.util.concurrent.CountDownLatch(0);
+        java.util.concurrent.CountDownLatch holdFive=new java.util.concurrent.CountDownLatch(0);
         HeldStore(Main m){super(m);}
         @Override public JSONObject call(String op,String job,JSONObject pair)throws Exception {
             assertEquals("sync",op);assertNull(pair);syncs++;started.countDown();
             assertTrue(release.await(10,java.util.concurrent.TimeUnit.SECONDS));
-            return new JSONObject().put("unchanged",true).put("more",false);
+            if(incomplete)throw new Store.Incomplete(false);
+            return new JSONObject().put("unchanged",week==null).put("more",false);
         }
-        @Override public Pace load(){loads++;return super.load();}
+        @Override public Pace load(){loads++;return week!=null?week:super.load();}
+        @Override public List<long[]> loadFive(){
+            fiveStarted.countDown();
+            try{assertTrue(holdFive.await(10,java.util.concurrent.TimeUnit.SECONDS));}
+            catch(InterruptedException stop){throw new AssertionError(stop);}
+            return brief!=null?brief:super.loadFive();
+        }
         @Override public boolean hasMini(){return true;}
         @Override public float[][] mini(float[] input){
-            inferences++;
+            inferences++;miniStarted.countDown();
             try{assertTrue(holdMini.await(8,java.util.concurrent.TimeUnit.SECONDS));}
             catch(InterruptedException stop){throw new AssertionError(stop);}
             if(miniMode==1)throw new IllegalStateException("synthetic");
@@ -444,6 +457,13 @@ public class NativeRender {
             for (int i=7;i<rows.length;i++) rows[i]=new float[]{0,(i-6)*.4f,i-6};
             return rows;
         }
+    }
+    private void drainWorker() throws Exception {
+        a.worker.submit(()->{}).get(12,java.util.concurrent.TimeUnit.SECONDS);
+        settle();
+    }
+    private HeldStore heldStore() {
+        a.s.db.close();HeldStore store=new HeldStore(a);a.s=store;return store;
     }
     void checkWorker()throws Exception {
         a.go(0);settle();a.s.db.close();HeldStore fake=new HeldStore(a);a.s=fake;
@@ -799,7 +819,7 @@ public class NativeRender {
         press(a.dialog.getWindow().getDecorView().findViewWithTag("session-alias"));
         editor=(AlertDialog)a.dialog;field=(EditText)editor.getCurrentFocus();field.setText("Oficina B");
         a.s.db.execSQL("UPDATE ledger SET outp=900000 WHERE id=?",new Object[]{id(41)});
-        press(editor.getButton(AlertDialog.BUTTON_POSITIVE));assertNull(a.dialog);
+        press(editor.getButton(AlertDialog.BUTTON_POSITIVE));drainWorker();assertNull(a.dialog);
         assertEquals("Oficina B",ActivityRows.alias(a,agent(35),id(35)));
         assertEquals("Oficina",ActivityRows.alias(a,agent(34),id(34)));
         target=rows().get(36);assertEquals("Oficina B",title(target));exposed(target);
@@ -831,12 +851,12 @@ public class NativeRender {
         field=(EditText)a.dialog.getCurrentFocus();field.setText("www.invalid.example");
         field.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);settle();
         assertNotNull(field.getError());assertFalse(a.s.pref.contains(local));
-        field.setText("Laboratório");field.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);settle();
+        field.setText("Laboratório");field.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);drainWorker();
         assertNull(a.dialog);assertEquals("Laboratório",a.s.pref.getString(local,null));
         press(rows().get(0));press(a.dialog.getWindow().getDecorView().findViewWithTag("session-more"));
         press(a.dialog.getWindow().getDecorView().findViewWithTag("session-alias"));
         field=(EditText)a.dialog.getCurrentFocus();field.setText("");
-        press(((AlertDialog)a.dialog).getButton(AlertDialog.BUTTON_POSITIVE));
+        press(((AlertDialog)a.dialog).getButton(AlertDialog.BUTTON_POSITIVE));drainWorker();
         assertFalse(a.s.pref.contains(local));assertEquals(TITLE,title(rows().get(0)));
     }
     @Test public void replyDuringGesture() throws Exception {
@@ -861,6 +881,7 @@ public class NativeRender {
         a.worker.submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);settle();
         assertSame(d,a.dock);assertTrue(d.drag);assertFalse(a.testing);assertEquals(1,store.inferences);
         send(MotionEvent.ACTION_CANCEL,x,y);settle();assertEquals(3,a.page);assertEquals(reads,a.refreshes);
+        assertNotSame(d,a.dock);assertTrue(d.dead);assertTrue(a.dock.isShown());
         test=find(a.body,"Testar Chronos-3 Mini");assertTrue(test.isEnabled());
         assertTrue(sheetText(test).contains("Saída divergente"));assertTrue(sheetText(test).contains("Testar novamente"));
         store.miniMode=1;
@@ -870,13 +891,258 @@ public class NativeRender {
         press(test);a.worker.submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);settle();assertEquals(3,store.inferences);
         test=find(a.body,"Testar Chronos-3 Mini");assertTrue(sheetText(test).contains(" ms"));
         assertTrue(sheetText(test).contains("Testar novamente"));assertFalse(sheetText(test).contains("›"));
-        a.message="Coleta incompleta";a.show();settle();
+        // Merging the seed is not a successful sync: pruning an empty DB cleared last_sync.
+        assertFalse(store.pref.contains("last_sync"));
+        assertTrue(sheetText(find(a.body,"Computador")).contains("Sem sincronização"));
+        store.release.countDown();a.syncWorker();drainWorker();
+        assertEquals(1,store.syncs);assertEquals(NOW,store.pref.getLong("last_sync",0));
+        assertFalse(store.pref.getBoolean("partial",true));assertTrue(a.message.isEmpty());
+        store.incomplete=true;a.syncWorker();drainWorker();
+        assertEquals("Coleta incompleta",a.message);assertEquals(2,store.syncs);
+        assertEquals(NOW,store.pref.getLong("last_sync",0));assertFalse(store.pref.getBoolean("partial",true));
         View computer=find(a.body,"Computador");assertTrue(sheetText(computer).contains("Última sincronização completa"));
-        assertTrue(sheetText(computer).contains(a.message));a.message="";a.show();settle();
+        assertTrue(sheetText(computer).contains(a.date(NOW,"dd/MM HH:mm")));
+        assertTrue(sheetText(computer).contains(a.message));
+        store.incomplete=false;a.syncWorker();drainWorker();assertTrue(a.message.isEmpty());assertEquals(3,store.syncs);
         assertFalse(sheetText(find(a.body,"Computador")).contains("Coleta incompleta"));
         click("Privacidade");android.app.Dialog sheet=a.dialog;d=a.dock;
         a.gatewayResult(false,null,"",a.epoch);settle();assertSame(d,a.dock);assertSame(sheet,a.dialog);
         sheet.dismiss();settle();assertNotSame(d,a.dock);assertEquals(reads,a.refreshes);
+        assertTrue(d.dead);assertFalse(d.isAttachedToWindow());draw(a.dock).recycle();
+        assertEquals(3,store.syncs);assertTrue(sheetText(find(a.body,"Testar Chronos-3 Mini")).contains("Testar novamente"));
+    }
+    // A false result can arrive after the Android editor changed its in-process map.
+    static final class AliasStore extends Store {
+        final java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch release=new java.util.concurrent.CountDownLatch(1);
+        int writes;
+        boolean accept;
+        AliasStore(Main m){super(m);}
+        @Override public boolean commitAlias(SharedPreferences.Editor edit){
+            assertNotSame(android.os.Looper.getMainLooper().getThread(),Thread.currentThread());
+            writes++;entered.countDown();
+            try{assertTrue(release.await(10,java.util.concurrent.TimeUnit.SECONDS));}
+            catch(InterruptedException stop){throw new AssertionError(stop);}
+            if(accept)return super.commitAlias(edit);
+            edit.apply(); // require compensation, not just a negative toast
+            return false;
+        }
+    }
+    private String persistedAlias(String key)throws Exception {
+        assertEquals("br.com.tchello.pace.bench",a.getPackageName());
+        File file=new File(a.getApplicationInfo().dataDir,"shared_prefs/link.xml");
+        try(InputStream stream=new FileInputStream(file)){
+            org.xmlpull.v1.XmlPullParser parser=android.util.Xml.newPullParser();
+            parser.setInput(stream,"UTF-8");
+            while(parser.next()!=org.xmlpull.v1.XmlPullParser.END_DOCUMENT){
+                if(parser.getEventType()==org.xmlpull.v1.XmlPullParser.START_TAG && "string".equals(parser.getName()) &&
+                    key.equals(parser.getAttributeValue(null,"name")))return parser.nextText();
+            }
+            return null;
+        }
+    }
+    @Test public void aliasReceipt() throws Exception {
+        start("320receiptlarge",false,false);a.go(1);settle();
+        String key=ActivityRows.key(agent(0),id(0));
+        for(String draft:new String[]{"Oficina B",""}){
+            a.s.db.close();AliasStore store=new AliasStore(a);a.s=store;
+            assertTrue(store.pref.edit().putString(key,"Oficina A").commit());a.show();settle();
+            assertEquals("Oficina A",title(rows().get(0)));
+            press(rows().get(0));press(a.dialog.getWindow().getDecorView().findViewWithTag("session-more"));
+            press(a.dialog.getWindow().getDecorView().findViewWithTag("session-alias"));
+            AlertDialog editor=(AlertDialog)a.dialog;EditText input=(EditText)editor.getCurrentFocus();
+            input.setText(draft);input.setSelection(draft.length());
+            try{
+                input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+                assertTrue(store.entered.await(5,java.util.concurrent.TimeUnit.SECONDS));settle();
+                assertSame(editor,a.dialog);assertTrue(editor.isShowing());
+                assertFalse(editor.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+                assertFalse(editor.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled());
+                input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+                editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            }finally{store.release.countDown();}
+            drainWorker();assertEquals(1,store.writes);assertSame(editor,a.dialog);assertTrue(input.hasFocus());
+            assertEquals(draft,input.getText().toString());assertEquals("Não foi possível salvar. Tente novamente.",input.getError().toString());
+            assertEquals("Oficina A",store.pref.getString(key,null));assertEquals("Oficina A",persistedAlias(key));
+            rotateFixture();editor=(AlertDialog)a.dialog;input=(EditText)editor.getCurrentFocus();
+            assertEquals(draft,input.getText().toString());assertEquals(draft.length(),input.getSelectionStart());
+            assertEquals("Não foi possível salvar. Tente novamente.",input.getError().toString());
+            assertEquals("Oficina A",a.s.pref.getString(key,null));assertEquals(1,store.writes);
+            assertTrue(editor.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+            if(draft.isEmpty())press(editor.getButton(AlertDialog.BUTTON_POSITIVE));
+            else input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+            drainWorker();assertNull(a.dialog);assertEquals(draft.isEmpty()?null:draft,persistedAlias(key));
+            assertEquals(draft.isEmpty()?TITLE:draft,title(rows().get(0)));
+        }
+    }
+    @Test public void miniStopped() throws Exception {
+        start("390stop",false,false);HeldStore store=heldStore();a.go(3);settle();
+        store.holdMini=new java.util.concurrent.CountDownLatch(1);
+        try{
+            press(find(a.body,"Testar Chronos-3 Mini"));
+            assertTrue(store.miniStarted.await(5,java.util.concurrent.TimeUnit.SECONDS));
+            View testing=find(a.body,"Testar Chronos-3 Mini");assertFalse(testing.isEnabled());
+            assertTrue(sheetText(testing).contains("Testando"));assertTrue(testing.getStateDescription().toString().contains("Testando"));
+            int session=a.epoch;controller.pause().stop();assertFalse(a.testing);assertNotEquals(session,a.epoch);
+            controller.restart().start().resume().visible().windowFocusChanged(true);settle();
+            View idle=find(a.body,"Testar Chronos-3 Mini");assertTrue(idle.isEnabled());
+            assertTrue(sheetText(idle).contains("Testar"));assertFalse(sheetText(idle).contains("Testando"));
+            assertFalse(String.valueOf(idle.getStateDescription()).contains("Testando"));assertEquals(1,store.inferences);
+        }finally{store.holdMini.countDown();}
+        drainWorker();View action=find(a.body,"Testar Chronos-3 Mini");
+        assertEquals(1,store.inferences);assertTrue(action.isEnabled());assertFalse(a.testing);
+        assertFalse(sheetText(action).contains("Saída divergente"));assertTrue(a.miniResult.isEmpty());
+        assertFalse(String.valueOf(action.getStateDescription()).contains("Testando"));
+        store.miniMode=2;press(action);drainWorker();assertEquals(2,store.inferences);
+        action=find(a.body,"Testar Chronos-3 Mini");assertTrue(sheetText(action).contains("Testar novamente"));
+        assertTrue(action.getStateDescription().toString().contains(" ms"));
+    }
+    private static Pace measured(int reset,int used){
+        Pace p=new Pace();p.add(NOW-300,20,NOW+reset);p.add(NOW,used,NOW+reset);return p;
+    }
+    private static List<long[]> brief(int reset){
+        return Arrays.asList(new long[]{NOW-300,Double.doubleToLongBits(0),NOW+reset},
+            new long[]{NOW,Double.doubleToLongBits(4),NOW+reset});
+    }
+    private void advancePlan(int after, int elapsed){
+        a.displayTime=NOW+after;
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(elapsed*1000L+100,java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+    @Test public void planDuringSync() throws Exception {
+        start("320planlarge",false,false);HeldStore store=heldStore();int reads=a.refreshes;
+        a.p=measured(2,26);a.forecast=null;a.five=null;a.go(3);settle();
+        store.week=measured(12,31);store.brief=brief(4);store.holdFive=new java.util.concurrent.CountDownLatch(1);
+        a.syncWorker();View body;
+        try{
+            assertTrue(store.started.await(5,java.util.concurrent.TimeUnit.SECONDS));settle();
+            click("Uso do plano");body=a.dialog.findViewById(android.R.id.content);
+            assertNull(body.findViewWithTag("plan-short"));
+            assertEquals("6%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
+            store.release.countDown();assertTrue(store.fiveStarted.await(5,java.util.concurrent.TimeUnit.SECONDS));settle();
+            assertTrue(a.busy);assertSame(store.week,a.p);
+            assertEquals("11%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
+            press(body.findViewWithTag("plan-calibration"));
+        }finally{store.release.countDown();store.holdFive.countDown();}
+        drainWorker();assertFalse(a.busy);assertSame(body,a.dialog.findViewById(android.R.id.content));
+        assertTrue(body.findViewWithTag("plan-calibration").isSelected());
+        press(body.findViewWithTag("plan-short"));assertTrue(body.findViewWithTag("plan-short").isSelected());
+        press(body.findViewWithTag("plan-conversations"));
+        assertEquals("4%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
+        store.brief=brief(7);a.syncWorker();drainWorker();assertEquals(NOW+7,a.five.reset);
+        advancePlan(4,4);assertTrue(body.findViewWithTag("plan-short").isSelected());
+        assertFalse(sheetText(body).contains("Exibindo a semana"));
+        advancePlan(7,3);assertNull(body.findViewWithTag("plan-short"));assertNull(body.findViewWithTag("plan-week"));
+        assertTrue(sheetText(body).contains("Exibindo a semana"));
+        assertEquals("11%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
+        advancePlan(12,5);assertTrue(sheetText(body).contains("Sem leitura atual"));assertNull(body.findViewWithTag("plan-observed"));
+        assertEquals(2,store.syncs);assertEquals(reads,a.refreshes);a.dialog.dismiss();settle();
+    }
+    @Test public void delayedChartTap() throws Exception {
+        start("390delayed",false,false);a.day=DAY;a.hour=-1;a.go(1);settle();int reads=a.refreshes;
+        for(int route=0;route<3;route++){
+            Dock d=a.dock;Explore plot=a.body.findViewWithTag("activity-hours");
+            reveal(plot);exposed(plot);draw(plot).recycle();
+            if(route==0)assertTrue(plot.performAccessibilityAction(ChartGesture.ZOOM_IN,null));
+            assertTrue(plot.getWindowEnd()-plot.getWindowStart()<86400);
+            int[] xy=new int[2],origin=new int[2];plot.getLocationOnScreen(xy);d.getLocationOnScreen(origin);
+            float x=xy[0]-origin[0]+plot.position(MIDNIGHT+13*3600+1800),y=ActivityChecks.y(a,plot);
+            send(MotionEvent.ACTION_DOWN,x,y);send(MotionEvent.ACTION_UP,x,y);
+            assertEquals(-1,a.hour);assertSame(d,a.dock);
+            if(route==0){
+                // A receipt between UP and the double-tap deadline must not detach the graph.
+                a.gatewayResult(false,null,"",a.epoch);assertEquals("Sem confirmação",a.state);
+                assertSame(d,a.dock);assertTrue(plot.isAttachedToWindow());
+            }else{
+                float step=d.bar.step(),bx=d.bar.getLeft()+d.bar.getPaddingLeft()+1.5f*step,by=d.bar.getY()+d.bar.getHeight()/2f;
+                send(MotionEvent.ACTION_DOWN,bx,by);send(MotionEvent.ACTION_MOVE,bx-.45f*step,by);
+                assertTrue(d.drag && d.onBar);assertEquals(.55f,d.active,.01f);
+                settle();assertSame(d,a.dock);assertTrue(d.drag && d.touching);assertEquals(-1,a.hour);
+                if(route==1){
+                    send(MotionEvent.ACTION_MOVE,bx-.2f*step,by);assertEquals(.8f,d.active,.01f);
+                    send(MotionEvent.ACTION_CANCEL,bx,by);
+                }else send(MotionEvent.ACTION_UP,bx-step,by);
+            }
+            settle();assertEquals(reads,a.refreshes);
+            if(route<2){
+                assertNotSame(d,a.dock);assertTrue(d.dead);assertEquals(1,a.page);assertEquals(13,a.hour);
+                Explore now=a.body.findViewWithTag("activity-hours");assertTrue(now.getStateDescription().toString().contains("13:00"));
+                settle();assertEquals(13,a.hour);assertTrue(a.dock.back());settle();assertEquals(-1,a.hour);
+            }else{
+                assertEquals(0,a.page);assertEquals(-1,a.hour);assertSame(d,a.dock);
+                a.go(1);settle();assertEquals(-1,a.hour);
+            }
+        }
+    }
+    @Test public void futureDuringRecreation() throws Exception {
+        start("390future",false,false);a.shortSelected=false;
+        for(int phase=0;phase<3;phase++){
+            HeldStore first=heldStore();a.retainTransport=true;a.render(false);settle();
+            Explore before=a.body.findViewWithTag("plan-graph");long chosen=RESET;
+            assertTrue(before.future.containsKey(chosen));
+            // Reset the previous run's zoom and exercise a fresh selection each time.
+            assertTrue(before.performAccessibilityAction(ChartGesture.RESTORE,null));
+            assertTrue(before.performAccessibilityAction(ChartGesture.ZOOM_IN,null));before.read(chosen);
+            long from=before.getWindowStart(),until=before.getWindowEnd();assertTrue(before.selection.isShown());
+            a.syncWorker();HeldStore second=null;
+            try{
+                assertTrue(first.started.await(5,java.util.concurrent.TimeUnit.SECONDS));settle();assertTrue(a.busy);
+                int session=a.epoch;rotateFixture();assertNotEquals(session,a.epoch);
+                second=(HeldStore)a.s;assertNotSame(first,second);assertTrue(a.busy);
+                // The interrupted call still owns the serial worker. No forecast is visible now.
+                Explore loading=a.body.findViewWithTag("plan-graph");assertTrue(loading.future.isEmpty());
+                assertEquals(-1,loading.cursor);assertFalse(loading.selection.isShown());
+                assertEquals(from,loading.getWindowStart());assertEquals(until,loading.getWindowEnd());
+                first.release.countDown();assertTrue(second.started.await(5,java.util.concurrent.TimeUnit.SECONDS));
+                if(phase==1){
+                    // Same domain, no predictive coverage left.
+                    second.week=new Pace();second.week.add(BEGIN,0,RESET);second.week.add(NOW,100,RESET);
+                }else if(phase==2){
+                    second.week=measured(3600,32); // different cycle and deadline
+                }
+            }finally{first.release.countDown();if(second!=null)second.release.countDown();}
+            drainWorker();assertFalse(a.busy);assertEquals(1,first.syncs);assertEquals(1,second.syncs);
+            Explore after=a.body.findViewWithTag("plan-graph");assertNotNull(after);
+            if(phase==0){
+                assertTrue(after.future.containsKey(chosen));assertEquals(chosen,after.cursor);assertTrue(after.selection.isShown());
+                assertEquals(from,after.getWindowStart());assertEquals(until,after.getWindowEnd());
+                assertTrue(after.readout.getText().toString().contains("Previsão"));
+                a.displayTime=NOW+901;a.show();settle();assertEquals(-1,((Explore)a.body.findViewWithTag("plan-graph")).cursor);
+                a.displayTime=NOW;
+            }else{
+                assertFalse(after.future.containsKey(chosen));assertEquals(-1,after.cursor);assertFalse(after.selection.isShown());
+                if(phase==1){assertEquals(from,after.getWindowStart());assertEquals(until,after.getWindowEnd());}
+                else assertEquals(NOW+3600,after.getWindowEnd());
+            }
+            second.week=null; // restore the complete fixture, not the interrupted/renewed series
+            a.render(false);settle();assertEquals(-1,((Explore)a.body.findViewWithTag("plan-graph")).cursor);
+        }
+    }
+    @Test public void aliasInFlight() throws Exception {
+        start("390alias",false,false);a.go(1);settle();String key=ActivityRows.key(agent(0),id(0));
+        a.s.db.close();AliasStore store=new AliasStore(a);a.s=store;store.accept=true;
+        press(rows().get(0));press(a.dialog.getWindow().getDecorView().findViewWithTag("session-more"));
+        press(a.dialog.getWindow().getDecorView().findViewWithTag("session-alias"));
+        AlertDialog editor=(AlertDialog)a.dialog;((EditText)editor.getCurrentFocus()).setText("Caderno");
+        try{
+            press(editor.getButton(AlertDialog.BUTTON_POSITIVE));assertTrue(store.entered.await(5,java.util.concurrent.TimeUnit.SECONDS));
+            rotateFixture();assertNotSame(editor,a.dialog);assertNotNull(a.dialog);
+            assertFalse(((AlertDialog)a.dialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+            assertEquals(TITLE,title(rows().get(0)));assertFalse(a.s.pref.contains(key));
+        }finally{store.release.countDown();}
+        drainWorker();assertEquals(1,store.writes);assertNull(a.dialog);assertEquals("Caderno",title(rows().get(0)));
+        assertEquals("Caderno",persistedAlias(key));
+        // Remove the target after the tap but before the serial worker is allowed to write.
+        press(rows().get(0));press(a.dialog.getWindow().getDecorView().findViewWithTag("session-more"));
+        press(a.dialog.getWindow().getDecorView().findViewWithTag("session-alias"));
+        editor=(AlertDialog)a.dialog;((EditText)editor.getCurrentFocus()).setText("Outra sessão");
+        java.util.concurrent.CountDownLatch queued=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.Future<Boolean> barrier=a.worker.submit(()->queued.await(10,java.util.concurrent.TimeUnit.SECONDS));
+        try{
+            press(editor.getButton(AlertDialog.BUTTON_POSITIVE));assertSame(editor,a.dialog);
+            assertTrue(a.s.db.delete("ledger","a=? AND id=?",new String[]{agent(0),id(0)})>0);
+        }finally{queued.countDown();}
+        assertTrue(barrier.get(5,java.util.concurrent.TimeUnit.SECONDS));drainWorker();assertNull(a.dialog);
+        assertEquals("Caderno",a.s.pref.getString(key,null));assertEquals("Caderno",persistedAlias(key));
     }
     @Test public void periodTotals() throws Exception { start("390totals",true,true); TotalsChecks.run(this,true); }
     @Test public void apiCost() throws Exception { start("390cost",true,false); ApiCostChecks.run(this); }

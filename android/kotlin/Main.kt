@@ -401,6 +401,9 @@ open class Main : ComponentActivity() {
         }
     }
 
+    internal fun awaitingProjection() = busy && forecast == null &&
+        (rendered?.task as? ManagerViewModel.Loading)?.gateway == false
+
     private fun snapshot() = ManagerViewModel.Analysis(p, q, forecast, engine, analysisConfirmed, five)
 
     private fun applyAnalysis(data: ManagerViewModel.Analysis) {
@@ -410,6 +413,7 @@ open class Main : ComponentActivity() {
         engine = data.engine
         analysisConfirmed = data.confirmed
         five = data.five?.takeIf { now() in it.at until it.reset }
+        PlanUse.refresh(this)
     }
 
     // The VM cannot dispatch from a raw operation string or a restored job ID. This
@@ -489,7 +493,7 @@ open class Main : ComponentActivity() {
             }
             ManagerViewModel.Testing -> {
                 testing = true
-                miniResult = "Testando neste aparelho…"
+                miniResult = "" // Progress belongs only to the active Testing task.
                 paintWhenIdle()
             }
             is ManagerViewModel.Tested -> {
@@ -511,8 +515,7 @@ open class Main : ComponentActivity() {
                 if (repaint !== this || !open || session != epoch || isDestroyed || isFinishing) return
                 if (dialog != null) return // onDismiss wakes this request, no polling behind a sheet
                 val owner = dockOrNull()?.takeUnless { it.dead }
-                if (prompt || owner != null && (owner.touching || owner.drag || owner.settle != null ||
-                        owner.tab(page).playing())) {
+                if (prompt || owner != null && (owner.navigating() || owner.pendingTap != null)) {
                     mainThread.postDelayed(this, 50)
                     return
                 }
@@ -767,7 +770,8 @@ open class Main : ComponentActivity() {
 
         override fun onPreDraw(): Boolean {
             if (!valid()) return true
-            if (page != 0 || dialog != null || owner.touching || owner.drag || owner.settle != null) return true
+            if (page != 0 || dialog != null || owner.touching || owner.drag || owner.settle != null ||
+                owner.pendingTap != null) return true
             cancelExpiry()
             val at = now()
             if (at < due) {

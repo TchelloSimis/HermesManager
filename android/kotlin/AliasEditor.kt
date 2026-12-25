@@ -8,28 +8,59 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.ScrollView
 import android.widget.Toast
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 
 /** Local draft only. No names, session keys or form contents in saved state. */
 internal object AliasEditor {
     private const val INPUT = "alias-input"
     private const val REJECTED = "Escolha um apelido sem dados privados."
 
+    private const val FAILED = "Não foi possível salvar. Tente novamente."
+    enum class Result { SAVED, FAILED, GONE }
+
     class Draft(val set: ActivityRows.SetOfRows, row: ActivityRows.Row, val metric: Int,
-                val epoch: Long, var text: String) {
-        val args = set.rowArgs(row)
+                val epoch: Long, val provider: String, val original: String) {
+        val key = ActivityRows.key(row.agent, row.id)
+        private val args = set.rowArgs(row)
+        var text = original
         var start = text.length
         var end = start
-        var rejected = false
+        var error: String? = null
+        // A retained receipt, never a command to replay or a reference to the old window.
+        var receipt: CompletableDeferred<Result>? = null
 
-        fun resolve(a: Main): ActivityRows.Row? {
-            if (!a.linked() || epoch != a.s.epoch) return null
-            val sql = set.select(a.p.t) + set.where + set.rowMatch() + " GROUP BY " + set.group
-            return a.s.db.rawQuery(sql, args).use { if (it.moveToFirst()) ActivityRows.Row(it) else null }
+        fun resolve(a: Main) = resolve(a.s, a.p.t)
+        private fun resolve(store: Store, cutoff: Long): ActivityRows.Row? {
+            if (!store.pref.contains("url") || epoch != store.epoch || provider != store.planProvider) return null
+            val sql = set.select(cutoff) + set.where + set.rowMatch() + " GROUP BY " + set.group
+            return store.db.rawQuery(sql, args).use { c ->
+                if (!c.moveToFirst()) null else ActivityRows.Row(c).takeIf { ActivityRows.key(it.agent, it.id) == key }
+            }
+        }
+
+        fun persist(store: Store, cutoff: Long, value: String?): Result = synchronized(store) {
+            // A sync may have been ahead of us in the queue. Recheck the exact row
+            // under the same lock used by Store.merge and pruning before writing.
+            if (resolve(store, cutoff) == null) return Result.GONE
+            val pref = store.pref
+            val previous = pref.getString(key, null)
+            if (ActivityRows.safe(previous) != original) return Result.FAILED
+            val saved = try {
+                store.commitAlias(pref.edit().putString(key, value))
+            } catch (_: RuntimeException) { false }
+            if (saved) return Result.SAVED
+            // commit() can publish the new value in memory even on disk failure.
+            // Restore just this key; never clear unrelated preferences or retry the edit.
+            if (pref.getString(key, null) == value) pref.edit().putString(key, previous).commit()
+            Result.FAILED
         }
     }
 
     fun open(a: Main, set: ActivityRows.SetOfRows, row: ActivityRows.Row, metric: Int) {
-        val draft = Draft(set.predicate(), row, metric, a.s.epoch, ActivityRows.alias(a, row.agent, row.id))
+        val draft = Draft(set.predicate(), row, metric, a.s.epoch, a.s.planProvider,
+            ActivityRows.alias(a, row.agent, row.id))
         a.reading.editor = draft
         show(a, draft)
     }
@@ -40,7 +71,7 @@ internal object AliasEditor {
         draft.text = input.text.toString()
         draft.start = input.selectionStart
         draft.end = input.selectionEnd
-        draft.rejected = input.error != null
+        draft.error = input.error?.toString()
     }
 
     fun resume(a: Main) {
@@ -76,7 +107,7 @@ internal object AliasEditor {
             .setNegativeButton("Cancelar", null).setPositiveButton("Salvar", null).create()
         fun active() = a.open && a.epoch == session && a.dialog === dialog && a.reading.editor === draft
         fun cancel() {
-            if (!active()) return
+            if (!active() || draft.receipt != null) return
             val row = draft.resolve(a)
             a.reading.editor = null
             if (row == null) {
@@ -84,8 +115,42 @@ internal object AliasEditor {
                 unavailable(a)
             } else SessionSheet.returnToAlias(a, draft.set, row, draft.metric)
         }
+        fun saving(busy: Boolean) {
+            dialog.setCancelable(!busy)
+            input.isEnabled = !busy
+            dialog.getButton(DialogInterface.BUTTON_NEGATIVE).isEnabled = !busy
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).apply {
+                isEnabled = !busy
+                text = if (busy) "Salvando…" else "Salvar"
+            }
+        }
+        fun observe(receipt: CompletableDeferred<Result>) {
+            saving(true)
+            a.lifecycleScope.launch {
+                val result = receipt.await()
+                if (!active() || !dialog.isShowing || draft.receipt !== receipt) return@launch
+                draft.receipt = null
+                when {
+                    result == Result.GONE || draft.resolve(a) == null -> {
+                        dialog.dismiss()
+                        unavailable(a)
+                    }
+                    result == Result.SAVED -> {
+                        a.reading.editor = null
+                        dialog.dismiss()
+                        a.show()
+                    }
+                    else -> {
+                        saving(false)
+                        input.requestFocus()
+                        input.setSelection(draft.start.coerceIn(0, input.length()), draft.end.coerceIn(0, input.length()))
+                        input.error = FAILED
+                    }
+                }
+            }
+        }
         fun save() {
-            if (!active() || !dialog.isShowing) return
+            if (!active() || !dialog.isShowing || draft.receipt != null) return
             val raw = input.text.toString()
             val value = ActivityRows.safe(raw)
             if (value.isEmpty() && raw.isNotBlank()) {
@@ -93,15 +158,19 @@ internal object AliasEditor {
                 input.error = REJECTED
                 return
             }
-            val row = draft.resolve(a)
-            a.reading.editor = null
-            dialog.dismiss()
-            if (row == null) return unavailable(a)
-            val key = ActivityRows.key(row.agent, row.id)
-            val edit = a.s.pref.edit()
-            if (value.isEmpty()) edit.remove(key) else edit.putString(key, value)
-            edit.apply()
-            a.show()
+            capture(a)
+            val store = a.s
+            val cutoff = a.p.t
+            val receipt = CompletableDeferred<Result>()
+            draft.receipt = receipt
+            // The worker reads only the draft's immutable identity; no Activity callback.
+            a.worker.execute {
+                val result = try {
+                    draft.persist(store, cutoff, value.ifEmpty { null })
+                } catch (_: RuntimeException) { Result.FAILED }
+                receipt.complete(result)
+            }
+            observe(receipt)
         }
         dialog.setOnCancelListener { cancel() }
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
@@ -113,6 +182,7 @@ internal object AliasEditor {
             if (action == EditorInfo.IME_ACTION_DONE) { save(); true } else false
         }
         input.requestFocus()
-        if (draft.rejected) input.error = REJECTED
+        draft.error?.let { input.error = it }
+        draft.receipt?.let { observe(it) }
     }
 }

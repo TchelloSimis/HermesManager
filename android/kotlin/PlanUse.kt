@@ -30,13 +30,23 @@ object PlanUse {
             if (continuous && delta in 0.0..100.0) delta else Double.NaN)
     }
 
-    @JvmStatic fun show(a: Main) {
-        val body = a.box(false).apply { tag = "plan-use" }
-        if (a.s.planProvider == "none") {
-            body.addView(a.label("Sem plano vinculado", 16, a.muted), -1, -2)
-            PaceUI.sheet(a, "Uso do plano", body)
-            return
+    private class Body(a: Main) : LinearLayout(a) {
+        init {
+            tag = "plan-use"
+            orientation = VERTICAL
+            gravity = android.view.Gravity.CENTER
         }
+        var refresh: (() -> Unit)? = null
+    }
+
+    // The sheet belongs to the current dialog, not to the dock waiting for a repaint.
+    internal fun refresh(a: Main) {
+        val dialog = a.dialog?.takeIf { it.isShowing } ?: return
+        dialog.window?.decorView?.findViewWithTag<Body>("plan-use")?.refresh?.invoke()
+    }
+
+    @JvmStatic fun show(a: Main) {
+        val body = Body(a)
         val page = a.box(false)
         val windows = a.box(false)
         val notice = a.label("", 15, a.muted).apply {
@@ -44,26 +54,36 @@ object PlanUse {
             visibility = View.GONE
         }
         var training = false
-        var short = week(a) == null && five(a) != null
-        val deadlines = listOfNotNull(week(a)?.let { a.p.reset }, five(a)?.let { a.five?.reset })
+        var short = false
+        var selectedReset: Long? = null
+        lateinit var schedule: (List<Long>) -> Unit
         lateinit var categories: View
         fun draw() {
-            val week = week(a)
-            val five = five(a)
+            val available = a.linked() && a.s.planProvider != "none"
+            val week = if (available) week(a) else null
+            val five = if (available) five(a) else null
+            val weeklyReset = week?.let { a.p.reset }
+            val shortReset = five?.let { a.five?.reset }
             val both = week != null && five != null
             if (!both) {
                 windows.removeAllViews()
                 val wasShort = short
                 short = week == null && five != null
-                if (week == null && five == null) notice.visibility = View.GONE
+                if (week == null && five == null || selectedReset == null) notice.visibility = View.GONE
                 else if (wasShort != short) {
-                    notice.text = if (short) "A semana terminou. Exibindo as 5 h."
-                        else "A janela de 5 h terminou. Exibindo a semana."
+                    val expired = a.now() >= checkNotNull(selectedReset)
+                    notice.text = when {
+                        short && expired -> "A semana terminou. Exibindo as 5 h."
+                        short -> "Semana indisponível. Exibindo as 5 h."
+                        expired -> "A janela de 5 h terminou. Exibindo a semana."
+                        else -> "Leitura de 5 h indisponível. Exibindo a semana."
+                    }
                     notice.visibility = View.VISIBLE
                 }
             } else if (windows.childCount == 0) {
+                notice.visibility = View.GONE
                 PaceUI.gap(a, windows, 8)
-                windows.addView(tabs(a, "Semana", "5 h", "plan-week", "plan-short") {
+                windows.addView(tabs(a, "Semana", "5 h", "plan-week", "plan-short", short) {
                     short = it
                     draw()
                 }, -1, -2)
@@ -72,9 +92,12 @@ object PlanUse {
             val window = if (short) five else week
             categories.visibility = if (window == null) View.GONE else View.VISIBLE
             if (window == null) {
-                page.addView(a.label("Sem leitura atual", 16, a.muted), -1, -2)
+                val empty = if (available) "Sem leitura atual" else "Sem plano vinculado"
+                page.addView(a.label(empty, 16, a.muted), -1, -2)
             } else if (training) calibration(a, page, short)
             else breakdown(a, page, window, short)
+            selectedReset = if (short) shortReset else weeklyReset
+            schedule(listOfNotNull(weeklyReset, shortReset))
         }
         PaceUI.gap(a, body, 12)
         categories = tabs(a, "Estimativas", "Calibração", "plan-conversations", "plan-calibration") {
@@ -86,14 +109,15 @@ object PlanUse {
         PaceUI.gap(a, body, 14)
         body.addView(notice, -1, -2)
         body.addView(page, -1, -2)
-        draw()
         PaceUI.sheet(a, "Uso do plano", body)
         (body.parent as? android.widget.ScrollView)?.scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
-        PaceUI.deadlines(a, body, deadlines, ::draw)
+        schedule = PaceUI.deadlines(a, body, emptyList(), ::draw)
+        body.refresh = ::draw
+        draw()
     }
 
     private fun tabs(a: Main, left: String, right: String, first: String, second: String,
-                     change: (Boolean) -> Unit): LinearLayout {
+                     rightSelected: Boolean = false, change: (Boolean) -> Unit): LinearLayout {
         val options = listOf(a.label(left, 15, a.fg), a.label(right, 15, a.fg))
         fun select(which: Int) {
             options.forEachIndexed { index, button ->
@@ -110,7 +134,7 @@ object PlanUse {
                 }
             }
         }
-        select(0)
+        select(if (rightSelected) 1 else 0)
         return SessionViews.switcher(a, options[0], options[1]).apply {
             background = a.shape(a.tint, 28)
             val inset = a.dp(3)

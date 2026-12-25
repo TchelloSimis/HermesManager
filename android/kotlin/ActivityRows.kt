@@ -66,7 +66,14 @@ object ActivityRows {
         return if (raw != cleaned && privateLabel.matcher(cleaned).find()) "" else cleaned
     }
 
-    @JvmStatic fun alias(a: Main, agent: String, id: String) = safe(a.s.pref.getString(key(agent, id), ""))
+    @JvmStatic fun alias(a: Main, agent: String, id: String): String {
+        val key = key(agent, id)
+        // A recreation can render a row while commit() is still waiting for disk.
+        val draft = a.reading.editor
+        if (draft != null && draft.receipt != null && draft.key == key && draft.epoch == a.s.epoch &&
+            draft.provider == a.s.planProvider) return draft.original
+        return safe(a.s.pref.getString(key, ""))
+    }
     @JvmStatic fun label(a: Main, agent: String, id: String) =
         alias(a, agent, id).ifEmpty { safe(a.s.title(agent, id)) }
     @JvmStatic fun channel(a: Main, agent: String, id: String) = safe(a.s.channel(agent, id))

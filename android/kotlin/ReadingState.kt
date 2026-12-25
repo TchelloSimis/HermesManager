@@ -22,7 +22,8 @@ internal class ReadingState : ViewModel() {
     data class Cut(val page: Int, val scope: Int = 0, val from: Long = 0,
                    val hour: Int = -1, val group: Int = 0, val metric: Int = -1)
     class Mark(val cut: Cut, val key: List<String>, val index: Int)
-    data class Anchor(val mark: Mark, val top: Int, val focus: Boolean, val spoken: Boolean)
+    data class Anchor(val mark: Mark, val top: Int, val focus: Boolean, val spoken: Boolean,
+                      val invoked: Boolean)
     class Place {
         var depth = ActivityRows.PER_PAGE
         var anchor: Anchor? = null
@@ -56,9 +57,9 @@ internal class ReadingState : ViewModel() {
         for (key in listOf("plan-graph", "five-chart", "activity-hours")) {
             if (key in charts) continue
             val coords = state.getDoubleArray("plot:$key") ?: continue
-            if (coords.size != 6 || !coords.all { it.isFinite() }) continue
+            if (coords.size !in 6..7 || !coords.all { it.isFinite() }) continue
             charts[key] = ChartGesture.Range(coords[0].toLong(), coords[1].toLong(), coords[2].toLong(),
-                coords[3], coords[4], coords[5].toLong())
+                coords[3], coords[4], coords[5].toLong(), coords.getOrNull(6)?.toLong() ?: -1L)
         }
     }
 
@@ -95,7 +96,7 @@ internal class ReadingState : ViewModel() {
             ?: visible.firstOrNull()?.takeIf { pane.scrollY > 0 && top(pane, it.first) <= pane.scrollY + a.dp(32) }
         val place = place(picked?.second?.cut ?: marks.first().second.cut)
         place.anchor = picked?.let { (v, mark) ->
-            Anchor(mark, top(pane, v) - pane.scrollY, v === a.origin || v.hasFocus(), spoken)
+            Anchor(mark, top(pane, v) - pane.scrollY, v === a.origin || v.hasFocus(), spoken, v === a.origin)
         }
     }
 
@@ -115,7 +116,19 @@ internal class ReadingState : ViewModel() {
         val target = match.first
         val dy = if (anchor.focus) anchor.top.coerceIn(0, maxOf(0, pane.height - a.dp(84) - target.height)) else anchor.top
         pane.scrollTo(0, top(pane, target) - dy)
-        if (page == a.page && !a.dock.bar.hasFocus() && a.dialog == null) focus(target, anchor)
+        if (page != a.page) return
+        val owner = a.dock
+        if (anchor.invoked) {
+            // setContentView can assign default focus to the bar before the pane is
+            // populated. Dialog.dismiss also posts its listener. Return to the actual
+            // invoker after layout, not the tab or a detached view from the old tree.
+            pane.post {
+                if (owner !== a.dock || owner.dead || owner.touching || a.page != page ||
+                    a.dialog?.isShowing == true || !target.isShown || places[anchor.mark.cut]?.anchor !== anchor) return@post
+                focus(target, anchor)
+                pane.scrollTo(0, top(pane, target) - dy)
+            }
+        } else if (!owner.bar.hasFocus() && a.dialog == null) focus(target, anchor)
     }
 
     fun focus(view: View, anchor: Anchor? = null) {

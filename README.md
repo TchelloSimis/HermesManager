@@ -14,7 +14,9 @@ Em **Plano**, acompanhe o saldo semanal. A janela de 5 horas aparece quando o pr
 
 Toque na previsão semanal para ver quanto deve restar no horário indicado. A barra mostra o saldo da última leitura e marca o ideal para aquela hora. Em **Detalhes**, consulte a amostra, o erro médio por prazo e a última comparação entre previsão e leitura, quando disponíveis.
 
-A aba **Atividade** reúne todas as origens. Escolha um dia e toque na barra de uma hora para investigar um pico. Abra uma conversa para ver quanto coube a cada participante e quais modelos ele usou.
+A aba **Atividade** reúne todas as origens. No [calendário](docs/RELEASE.md), o tom mais intenso marca o maior consumo diário das 13 semanas exibidas. A legenda mostra esse valor. Dias parciais têm contorno pontilhado. Sem leituras do plano, as cores comparam a quantidade de intervalos de atividade por dia.
+
+Escolha um dia e toque na barra de uma hora para investigar um pico. Abra uma conversa para ver quanto coube a cada participante e quais modelos ele usou.
 
 Em **Totais do período**, o valor em destaque acompanha a métrica da lista. Toque nele para consultar outra métrica sem mudar a ordenação. A média por chamada usa o valor antes do arredondamento. Abra **Tokens de entrada** ou **Tokens de saída** para ver as quantidades exatas.
 
@@ -29,7 +31,7 @@ Toque no nome da métrica para mudar a ordem. A lista de 5 horas e a aba Ativida
 ### Ajustes
 
 - **Previsões** mostra os prazos já calculados e quando os demais podem começar, se a coleta continuar sem interrupções. Na semana, o Chronos-3 Mini calcula o consumo acumulado de hora em hora até a renovação. A [previsão](docs/FORECASTS.md) combina esses resultados com seu histórico quando há dias comparáveis. Os pesos se ajustam conforme o erro de cada método em cada prazo.
-- **Uso do plano** ([1.7.4](docs/RELEASE.md)) mostra o consumo medido e as [estimativas](docs/ATTRIBUTION.md) de conversas e rotinas em listas separadas. **Sem atribuição** é o que resta do uso medido depois de descontar as estimativas completas de cada lista. A aba **Calibração** mostra o progresso e o que impede uma estimativa, inclusive quando várias tarefas coincidem. Em **Atividade**, a lista, o detalhe, os modelos e os subagentes mostram a parte conhecida da estimativa semanal. O subtotal do filtro segue a mesma regra: **até HH:mm** se só falta a próxima leitura ou **parcial** se há lacunas anteriores. Uma renovação de 100% para 0% com leituras próximas não deixa a hora incompleta no calendário.
+- **Uso do plano** mostra o consumo medido e as [estimativas](docs/ATTRIBUTION.md) de conversas e rotinas em listas separadas. **Sem atribuição** é o que resta do uso medido depois de descontar as estimativas completas de cada lista. A aba **Calibração** mostra o progresso e o que impede uma estimativa, inclusive quando várias tarefas coincidem. Em **Atividade**, a lista, o detalhe, os modelos e os subagentes mostram a parte conhecida da estimativa semanal. O subtotal do filtro segue a mesma regra: **até HH:mm** se só falta a próxima leitura ou **parcial** se há lacunas anteriores. Uma renovação de 100% para 0% com leituras próximas não deixa a hora incompleta no calendário.
 - **Chronos-3 Mini** executa um teste local do modelo e mostra o tempo de processamento.
 - Escolha **Sistema**, **Claro** ou **Escuro** e uma das oito opções de cor. A engrenagem sinaliza novas [versões do aplicativo](docs/UPDATES.md). Você pode desligar a busca automática em **Atualizações**.
 

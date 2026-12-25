@@ -19,6 +19,9 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
     @JvmField val days: Array<Screen.Day>
     @JvmField val intervals = LongArray(91)
     @JvmField val measured: Boolean
+    private val earliest = Screen.earliest(a)
+    private val visible = intervals.indices.filter { first + it in earliest..today }
+    private val peak: Double
     @JvmField var collected = 0L
     @JvmField val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     @JvmField var step = 0f
@@ -32,7 +35,7 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
     init {
         val now = a.now()
         days = Array(intervals.size) { Screen.Day(a.p, first + it, now) }
-        measured = days.any { it.count > 0 }
+        measured = visible.any { days[it].count > 0 }
         if (!measured) {
             a.s.db.rawQuery("SELECT collected FROM pace2 WHERE single=1", null).use { c ->
                 if (c.moveToFirst()) collected = c.getLong(0)
@@ -41,6 +44,7 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
             load(ActivityRows.accounting(a.s.db))
             load(ActivityRows.assistant(a.s.db))
         }
+        peak = visible.maxOfOrNull(::valueAt) ?: -1.0
         isFocusable = true
         val title = if (measured) "Consumo diário do plano" else "Intervalos de atividade por dia"
         contentDescription = "$title. Setas para navegar; toque para abrir o seletor de data."
@@ -77,6 +81,23 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
         for (i in days.indices) if (intervals[i] == 0L) intervals[i] = counts[i]
     }
 
+    private fun valueAt(i: Int): Double = when {
+        measured -> if (days[i].count > 0) days[i].total else -1.0
+        intervals[i] > 0 -> intervals[i].toDouble()
+        else -> -1.0
+    }
+
+    private fun heat(value: Double): Int {
+        // Preserve um tom próprio para zero e reserve a cor plena para os picos,
+        // mesmo quando o arredondamento dos canais RGB apagaria a diferença.
+        val intensity = when {
+            value == 0.0 -> .08f
+            value == peak -> 1f
+            else -> .18f + .78f * (value / peak).toFloat()
+        }
+        return Screen.blend(Screen.blend(a.bg, a.tint, .8f), a.accent, intensity)
+    }
+
     fun partial(i: Int): Boolean {
         if (measured) return days[i].count > 0 && days[i].complete < days[i].duration
         val day = first + i
@@ -101,7 +122,7 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
         val corner = r * .32f
         paint.style = Paint.Style.FILL
         if (value >= 0) {
-            val fill = Screen.heat(a, value)
+            val fill = heat(value)
             paint.color = fill
             c.drawRoundRect(x - r, y - r, x + r, y + r, corner, corner, paint)
             if (partial) {
@@ -136,35 +157,52 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
     }
 
     fun legend() {
-        if (!measured && intervals.none { it > 0 }) {
+        if (peak < 0) {
             a.space(12)
             return
         }
-        val line = a.box(true)
-        line.minimumHeight = a.dp(48)
-        if (days.indices.any(::partial)) {
-            line.addView(object : View(a) {
+        val minimum = if (measured) 0.0 else 1.0
+        val samples = (0..4).map {
+            val v = minimum + (peak - minimum) * (it / 4.0)
+            if (measured) v else Math.round(v).toDouble()
+        }.distinct()
+        val maximum = when {
+            !measured -> if (peak == 1.0) "1 intervalo" else "${ActivityRows.count(peak.toLong())} intervalos"
+            peak > 0 && peak < .05 -> a.percent(peak)
+            else -> "${a.number(peak)}%"
+        }
+        val partialKey = a.box(true)
+        if (visible.any(::partial)) {
+            partialKey.addView(object : View(a) {
                 override fun onDraw(canvas: Canvas) {
-                    tile(canvas, width / 2f, height / 2f, width * .45f, 4.0, true, false)
+                    tile(canvas, width / 2f, height / 2f, width * .45f, samples[samples.size / 2], true, false)
                 }
             }, a.dp(19), a.dp(19))
-            a.flex(line, a.label(" Parcial", 13, a.muted))
-        } else a.flex(line, View(a))
-        line.addView(a.label(if (measured) "0%  " else "1  ", 13, a.muted))
-        val size = a.dp(if (a.large()) 10 else 14)
-        for (value in intArrayOf(0, 1, 4, 8, 12)) {
-            if (!measured && value == 0) continue
-            val swatch = View(a)
-            swatch.background = a.shape(Screen.heat(a, value.toDouble()), 3)
-            line.addView(swatch, size, size)
-            line.addView(View(a), a.dp(3), 1)
+            partialKey.addView(a.label(" Parcial", 13, a.muted))
         }
-        line.addView(a.label(if (measured) "12%+" else "12+ intervalos", 13, a.muted))
+        val ramp = a.box(true)
+        if (samples.size > 1) ramp.addView(a.label(if (measured) "0%  " else "1  ", 13, a.muted))
+        val size = a.dp(if (a.large()) 10 else 14)
+        for (value in samples) {
+            val swatch = View(a)
+            swatch.background = a.shape(heat(value), 3)
+            ramp.addView(swatch, size, size)
+            ramp.addView(View(a), a.dp(3), 1)
+        }
+        ramp.addView(a.label(maximum, 13, a.muted))
+        partialKey.measure(0, 0)
+        ramp.measure(0, 0)
+        val stack = partialKey.measuredWidth + ramp.measuredWidth + a.dp(12) > a.dp(a.width() - 40)
+        val line = a.box(!stack)
+        line.tag = "calendar-legend"
+        line.addView(partialKey)
+        if (!stack) a.flex(line, View(a))
+        line.addView(ramp)
         val title = if (measured) "Consumo observado" else "Intervalos de atividade"
-        val scale = if (measured) "Uso diário do plano: 0%, <4%, <8%, <12%, 12% ou mais."
-            else "Intervalos por dia: 1–3, 4–7, 8–11, 12 ou mais."
+        val scale = if (peak == 0.0) "Consumo observado nos dias com leitura: 0%."
+            else "O tom mais intenso indica o maior valor diário neste calendário: $maximum."
         val help = "$scale\n\nPontilhado: dia parcial\nBorda: dia selecionado\nVazio: sem dados\nPonto: fora do histórico"
-        line.contentDescription = "$title. Escala e símbolos do calendário, incluindo dia parcial"
+        line.contentDescription = "$title. $scale Toque para consultar os símbolos do calendário."
         a.touch(line, Color.TRANSPARENT, 12) { a.explain(title, help) }
         a.body.addView(line, -1, -2)
     }
@@ -191,7 +229,6 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
             }
         }
         val r = step / 2 - a.dp(1.5f)
-        val earliest = Screen.earliest(a)
         for (i in days.indices) {
             val day = first + i
             if (day > today) break
@@ -202,12 +239,7 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
                 canvas.drawCircle(x, y, a.dp(1.3f).toFloat(), paint)
                 continue
             }
-            val value = when {
-                measured -> if (days[i].count > 0) days[i].total else -1.0
-                intervals[i] > 0 -> intervals[i].toDouble()
-                else -> -1.0
-            }
-            tile(canvas, x, y, r, value, partial(i), day == a.day && a.scope == Screen.DAY)
+            tile(canvas, x, y, r, valueAt(i), partial(i), day == a.day && a.scope == Screen.DAY)
         }
     }
 

@@ -460,6 +460,55 @@ public class NativeRender {
     private View forecastDialog() {
         Screen.forecast(a);settle();return a.dialog.findViewById(android.R.id.content);
     }
+    private int dayColor(CalendarGrid grid,long day){
+        int i=(int)(day-grid.first);
+        Bitmap bitmap=draw(grid);
+        try{return bitmap.getPixel((int)(grid.left+grid.step*(i/7+.5f)),(int)(grid.top+grid.row*(i%7+.5f)));}
+        finally{bitmap.recycle();}
+    }
+    private View calendarLegend(String peak){
+        View line=a.body.findViewWithTag("calendar-legend");assertNotNull(line);
+        StringBuilder text=new StringBuilder();collect(line,new ArrayList<>(),text);
+        assertTrue(text.toString(),text.toString().contains(peak));
+        assertTrue(line.getContentDescription().toString().contains(peak));
+        return line;
+    }
+    @Test public void calendarScale() throws Exception {
+        start("320heatlarge",false,false);
+        a.p.hourly.clear();a.s.epoch=Screen.start(DAY-5);
+        double[] totals={95,0,4.5,12,16,20.5,20.5}; // first value is outside the history
+        for(int i=0;i<totals.length;i++)a.p.hourly.put(Screen.start(DAY-6+i)/3600,totals[i]);
+        a.go(1);settle();
+        CalendarGrid grid=a.body.findViewWithTag("calendar");
+        assertEquals(a.accent,dayColor(grid,DAY));assertEquals(a.accent,dayColor(grid,DAY-1));
+        assertNotEquals("16% is below the visible peak",a.accent,dayColor(grid,DAY-2));
+        assertNotEquals(dayColor(grid,DAY-2),dayColor(grid,DAY-3));
+        int low=dayColor(grid,DAY-4),zero=dayColor(grid,DAY-5);
+        assertNotEquals(zero,low);assertTrue(grid.partial((int)(DAY-grid.first)));
+        write(a.dock,"calendar-peak");
+        View legend=calendarLegend("20,5%");press(legend);
+        TextView help=a.dialog.findViewById(android.R.id.message);
+        assertTrue(help.getText().toString().contains("20,5%"));
+        assertFalse(help.getText().toString().contains("12% ou mais"));
+        a.dialog.dismiss();settle();
+        assertTrue(grid.onKeyDown(KeyEvent.KEYCODE_DPAD_UP,new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_UP)));
+        settle();assertEquals(DAY-1,a.day);grid=a.body.findViewWithTag("calendar");
+        assertEquals(low,dayColor(grid,DAY-4));calendarLegend("20,5%");
+        a.p.hourly.tailMap(Screen.start(DAY-3)/3600).clear();a.show();settle();
+        grid=a.body.findViewWithTag("calendar");calendarLegend("4,5%");
+        assertEquals(a.accent,dayColor(grid,DAY-4));assertEquals(zero,dayColor(grid,DAY-5));
+        assertEquals(Color.TRANSPARENT,dayColor(grid,DAY-3));
+        a.p.hourly.remove(Screen.start(DAY-4)/3600);a.show();settle();
+        grid=a.body.findViewWithTag("calendar");assertTrue(grid.measured);
+        assertEquals(zero,dayColor(grid,DAY-5));
+        calendarLegend("0%");write(a.dock,"calendar-zero");
+        // Only the hidden reading remains: switch to interval counts, never percentages.
+        a.p.hourly.remove(Screen.start(DAY-5)/3600);a.show();settle();
+        grid=a.body.findViewWithTag("calendar");assertFalse(grid.measured);
+        assertEquals(a.accent,dayColor(grid,DAY));
+        calendarLegend(grid.intervals[(int)(DAY-grid.first)]+" intervalos");
+        write(a.dock,"calendar-intervals");
+    }
     @Test public void resetHour() {
         long h=MIDNIGHT+21*3600;
         for(int scenario=0;scenario<4;scenario++) {

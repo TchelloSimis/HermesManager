@@ -401,14 +401,6 @@ object Screen {
             else a.percent(total) + if (complete < duration) " parcial" else ""
     }
 
-    @JvmStatic fun heat(a: Main, n: Double): Int = blend(blend(a.bg, a.tint, .8f), a.accent, when {
-        n == 0.0 -> .08f
-        n < 4 -> .29f
-        n < 8 -> .51f
-        n < 12 -> .75f
-        else -> 1f
-    })
-
     @JvmStatic fun activity(a: Main) {
         val today = day(a.now())
         val end = if (a.scope == DAY) minOf(today, a.day + 42) else today

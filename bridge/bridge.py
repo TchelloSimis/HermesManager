@@ -249,7 +249,7 @@ START=re.compile(r'v2-start(?:-([1-9][0-9]{0,17})-([1-9][0-9]{0,17})-([a-f0-9]{3
 PART=re.compile(r'ledger-([a-f0-9]{32})-([1-9][0-9]{0,17})')
 
 
-BRIDGE_VERSION='1.4.0'
+BRIDGE_VERSION='1.4.1'
 PAGE_BYTES=10000000
 
 

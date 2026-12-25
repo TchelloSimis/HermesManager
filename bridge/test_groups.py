@@ -56,6 +56,18 @@ class Groups(unittest.TestCase):
                   if short else [row[16] for row in page['ledger']])]
         return status,points
 
+    def test_closed_tail_before_reset(self):
+        self.seed()
+        # Move the two final jobs into a half-width fragment. No full
+        # validation block can be counted on either side of the renewal.
+        cut=self.last-3600
+        self.c.execute('update ledger set last_at=? where last_at>?',(cut-1,cut))
+        self.c.execute('update samples set u=u+1 where t=?',(cut,))
+        self.c.execute('update samples set u=0,r=r+72000 where t>?',(cut,))
+        self.assertEqual(self.image()[1][-2:],[.4,.6])
+        self.c.execute('update samples set u=u-1 where t=?',(cut,))
+        self.assertEqual(self.image()[1][-2:],[None,None])
+
     def test_holdout_and_frozen_predictions(self):
         self.seed()
         status,points = self.image()

@@ -72,7 +72,7 @@ object Releases {
     }
 
     // Kept independent: an Android-only release must not trigger a bridge update.
-    const val BUNDLED_BRIDGE = "1.4.0"
+    const val BUNDLED_BRIDGE = "1.4.1"
     private val bridgeLine = Regex("""Bridge: ($NUM\.$NUM\.$NUM)""")
     private fun announced(body: String?): String? {
         val line = body?.lineSequence()?.filter { it.startsWith("Bridge:") }?.singleOrNull() ?: return null

@@ -231,6 +231,21 @@ def evaluate(c, rows, stamp, short, progress, status, evidence, trial, agrees, r
         continuous = (right//300==left//300+1 and 150<=right-left<=450 if short else 0<right-left<=900)
         prev = current
         if not same or not continuous:
+            # Evaluate only the closed prefix with an already active fit.
+            # Never train on a censored reading, carry a balance, or count
+            # this fragment as a validation block. Keep the 5 h path intact.
+            capped = used==100 and renewal==reset and right<reset
+            renewed = reset!=renewal and used==0 and _valid(current,duration)
+            if (not short and continuous and (capped or renewed) and left>start[0]
+                    and _valid((left,base,renewal),duration) and not busy
+                    and groups.reason=='active' and groups.predict and base>start[1]):
+                tail=batch(start[0],left,True)
+                values=groups.predict(tail) if tail else None
+                if values and not results.keys() & values.keys():
+                    amount=fsum(values.values())
+                    if 0<amount<=base-start[1] and base-start[1]-amount<=1 and spent+amount<=base:
+                        results.update(values)
+                        spent+=amount
             take(left,right,False)
             batch(start[0],right,False)
             trials.clear()

@@ -381,7 +381,7 @@ object Screen {
                 }
                 if ((h + 1) * 3600 <= until) {
                     closed++
-                    if (p.sum(h, 1).isFinite()) complete++ else if (x.isFinite()) partial++
+                    if (p.calendarCovered(h)) complete++ else if (x.isFinite()) partial++
                 }
                 h++
             }

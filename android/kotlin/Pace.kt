@@ -36,6 +36,10 @@ open class Pace {
     @JvmField val used = TreeMap<Long, Double>()
     @JvmField val hourly = TreeMap<Long, Double>()
     @JvmField val gaps: MutableSet<Long> = HashSet()
+    private val calendarGaps = HashSet<Long>()
+    // A timely full-to-empty renewal leaves no unobserved positive delta
+    // between the two endpoints. Forecast spans still break at the reset.
+    internal fun calendarCovered(h: Long) = h < t / HOUR && h !in calendarGaps && observed(h).isFinite()
     @JvmField val breaks: NavigableSet<Long> = TreeSet()
     @JvmField var t = 0L
     @JvmField var reset = 0L
@@ -66,6 +70,12 @@ open class Pace {
         }
         if (t > 0L && reset > t && reset < at) expiresAfter[t] = reset
         if (changed || at - t > MAX_GAP || u < previousUsed || previousUsed >= 100 || renewal <= at) {
+            val saturatedReset = t != 0L && previousUsed == 100.0 && u == 0.0 &&
+                renewal != reset && renewal > at && reset > t && at - t <= 450
+            if (!saturatedReset) {
+                if (t != 0L) calendarGaps.add(t / HOUR)
+                if (at % HOUR != 0L) calendarGaps.add(at / HOUR)
+            }
             if (t != 0L) {
                 breaks.add(at)
                 gaps.add(t / HOUR) // cauda incompleta, mesmo após dias sem leitura

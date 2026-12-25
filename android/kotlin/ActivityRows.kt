@@ -639,13 +639,23 @@ object ActivityRows {
         item.tag = if (set.shortWindow) "short-row" else "usage-row"
         item.isScreenReaderFocusable = true
         val main = row.title(a, set)
-        val amount = s.value(a, row, true)
+        // A later unfinished increment must not hide a known subtotal.
+        // Keep the strict aggregate for totals, sorting, 5 h and plan use.
+        val subtotal = if (s.metric == WEEKLY && !row.pp.isFinite() && set.ledger &&
+            !set.shortWindow && set.filter == 0 && weeklyPeriod(a.p, set) && set.to != Long.MAX_VALUE && set.from > 0) {
+            val sql = "SELECT sum(pp)" + set.where + set.rowMatch() +
+                " AND origin='assinatura' AND typeof(pp) IN ('integer','real') AND pp BETWEEN 0 AND 100 AND last_at<=?"
+            a.s.db.rawQuery(sql, set.rowArgs(row) + a.p.t.toString()).use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getDouble(0).takeIf { it in 0.0..100.0 } else null
+            }
+        } else null
+        val amount = if (subtotal != null) weekly(a, subtotal) + " parcial" else s.value(a, row, true)
         val title = PaceUI.weight(a.label(main, 16, a.fg), 500)
         val number = PaceUI.weight(a.label(amount, 16, a.accent), 620)
         title.tag = "usage-title"
         number.tag = "usage-value"
         number.gravity = Gravity.END or Gravity.CENTER_VERTICAL
-        number.contentDescription = s.description(a, row)
+        number.contentDescription = if (subtotal != null) "$amount · uso semanal estimado" else s.description(a, row)
         val stacked = a.large() || number.paint.measureText(amount) > a.dp(a.width() * .35f)
         if (stacked) {
             item.addView(title, -1, -2)

@@ -211,26 +211,26 @@ public class NativeRender {
             .put("work_count",2).put("uptime",97800);
         a.gatewayResult(true,reply,"",a.epoch);settle();
         TextView note=a.body.findViewWithTag("bridge-update");assertNotNull(note);exposed(note);
-        assertEquals("Sua ponte não informa a versão. A mais atual é 1.4.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
+        assertEquals("Sua ponte não informa a versão. A mais atual é 1.4.1. Peça ao Hermes para atualizá-la.",note.getText().toString());
         assertFalse(note.isClickable());
-        for(Object version:new Object[]{JSONObject.NULL,"nightly","1.4.0","1.5.0",5}) {
+        for(Object version:new Object[]{JSONObject.NULL,"nightly","1.4.1","1.5.0",5}) {
             a.gatewayResult(true,reply.put("bridge_version",version),"",a.epoch);settle();
             assertNull(a.body.findViewWithTag("bridge-update"));
         }
         a.gatewayResult(true,reply.put("bridge_version","1.1.0"),"",a.epoch);settle();
         note=a.body.findViewWithTag("bridge-update");assertNotNull(note);exposed(note);
-        assertEquals("Sua versão da ponte é 1.1.0 e a mais atual é 1.4.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
+        assertEquals("Sua versão da ponte é 1.1.0 e a mais atual é 1.4.1. Peça ao Hermes para atualizá-la.",note.getText().toString());
         frame("bridge-update");
         a.gatewayResult(false,null,"",a.epoch);settle();assertNull(a.body.findViewWithTag("bridge-update"));
         android.content.SharedPreferences p=Releases.prefs(a);
         try {
             p.edit().putString("source",Releases.slug(a)).putLong("at",NOW).putString("bridge","1.5.0").commit();
-            a.gatewayResult(true,reply.put("bridge_version","1.4.0"),"",a.epoch);settle();
+            a.gatewayResult(true,reply.put("bridge_version","1.4.1"),"",a.epoch);settle();
             note=a.body.findViewWithTag("bridge-update");assertNotNull(note);
-            assertEquals("Sua versão da ponte é 1.4.0 e a mais atual é 1.5.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
+            assertEquals("Sua versão da ponte é 1.4.1 e a mais atual é 1.5.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
             a.gatewayResult(true,reply.put("bridge_version","v1.1.0"),"",a.epoch);settle();
             assertEquals("Sua versão da ponte é 1.1.0 e a mais atual é 1.5.0. Peça ao Hermes para atualizá-la.",Releases.bridgeNotice(a));
-            a.gatewayResult(true,reply.put("bridge_version","1.4.0"),"",a.epoch);settle();
+            a.gatewayResult(true,reply.put("bridge_version","1.4.1"),"",a.epoch);settle();
             p.edit().putLong("at",NOW-86400).commit();assertFalse(Releases.bridgeOutdated(a));
         } finally {p.edit().clear().commit();}
         a.show();settle();assertTrue(a.canRestart());assertEquals(reads,a.refreshes);assertEquals(0,a.authAttempts);
@@ -460,6 +460,21 @@ public class NativeRender {
     private View forecastDialog() {
         Screen.forecast(a);settle();return a.dialog.findViewById(android.R.id.content);
     }
+    @Test public void resetHour() {
+        long h=MIDNIGHT+21*3600;
+        for(int scenario=0;scenario<4;scenario++) {
+            Pace p=new Pace();
+            for(long t=MIDNIGHT-300;t<=NOW;t+=300){
+                if(scenario==1 && t>=h+600 && t<h+2400)continue;
+                p.add(t,t<h+300?99:t==h+300?(scenario==2?99:100):0,
+                    t<h+600 || scenario==3?NOW+86400:NOW+432000);
+            }
+            Screen.Day day=new Screen.Day(p,DAY,NOW);
+            assertEquals(scenario==0?24:23,day.complete);
+            assertTrue(Double.isNaN(p.span(h,h+3600)));
+            if(scenario==0)assertEquals(1.,day.total,0.);
+        }
+    }
     @Test public void resetActivity() throws Exception {
         start("390reset",true,true);
         a.go(1);settle();a.scope=Screen.DAY;a.day=DAY;a.hour=-1;a.group=0;
@@ -470,6 +485,10 @@ public class NativeRender {
         ActivityChecks.refresh(a,ActivityRows.WEEKLY);
         assertNotNull(a.body.findViewWithTag("usage-row"));assertTrue(ActivityChecks.graph(a).activity.shares);
         assertTrue(((android.widget.TextView)a.body.findViewWithTag("usage-value")).getText().toString().contains("%"));
+        a.s.db.delete("ledger","id<>?",new String[]{id(0)});
+        a.s.db.execSQL("UPDATE ledger SET pp=NULL WHERE task='auxiliar'");
+        ActivityChecks.refresh(a,ActivityRows.WEEKLY);
+        assertTrue(((TextView)a.body.findViewWithTag("usage-value")).getText().toString().endsWith("% parcial"));
         a.s.db.execSQL("UPDATE ledger SET pp=NULL");
         ActivityChecks.refresh(a,ActivityRows.WEEKLY);
         assertNotNull(a.body.findViewWithTag("usage-row"));assertNull(a.body.findViewWithTag("activity-hours"));

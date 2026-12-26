@@ -10,7 +10,7 @@ Acompanhe no Android quanto resta do seu plano e quais conversas e rotinas do [H
 
 *Dados simulados. Dos US$ 0,21 da análise de laboratório, US$ 0,20 correspondem ao agente principal e US$ 0,01 ao subagente.*
 
-Em **Plano**, acompanhe o saldo semanal. A janela de 5 horas aparece quando o provedor informa um limite válido para ela. Amplie a curva com dois dedos e toque em um ponto para comparar a previsão com o seu ritmo habitual.
+Em **Plano**, acompanhe o saldo semanal. A janela de 5 horas aparece quando o provedor informa um limite válido para ela. Se você escolher essa janela, a chegada dos dados semanais não troca sua seleção enquanto a atualização continua. Amplie a curva com dois dedos e toque em um ponto para comparar a previsão com o seu ritmo habitual.
 
 Toque na previsão semanal para ver quanto deve restar no horário indicado. A barra mostra o saldo da última leitura e marca o ideal para aquela hora. Em **Detalhes**, consulte a amostra, o erro médio por prazo e a última comparação entre previsão e leitura, quando disponíveis.
 

@@ -125,7 +125,7 @@ object Screen {
             heading.letterSpacing = -.034f
             a.flex(head, heading)
             if ((page == 0 || page == 2) && a.linked()) {
-                val refresh = PaceUI.symbol(a, "sync", 48)
+                val refresh = PaceUI.icon(a, R.drawable.ic_refresh)
                 refresh.contentDescription = if (page == 0) "Atualizar saldo" else "Atualizar estado"
                 a.touch(refresh, a.panel, 24) { a.request(if (page == 0) "sync" else "status") }
                 refresh.isEnabled = !a.busy && !a.testing
@@ -361,28 +361,31 @@ object Screen {
             b.minimumHeight = a.dp(48)
             b.isSelected = on
             ReadingState.setting(b, "appearance-$i")
-            SessionViews.action(b)
+            b.accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(v: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(v, info)
+                    info.className = android.widget.RadioButton::class.java.name
+                    info.isCheckable = true
+                    info.isChecked = v.isSelected
+                }
+            }
             need += ceil(b.paint.measureText(tabs[i])).toInt() + a.dp(12)
             b.setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(4))
             b.setTextColor(if (on) a.bg else a.fg)
             a.touch(b, if (on) a.accent else Color.TRANSPARENT, 26, action)
             b
         }
-        val cols = when {
-            need <= available -> tabs.size
-            tabs.size == 4 && a.font() < 1.9f -> 2
-            else -> 1
+        val inline = need <= available
+        val track = a.box(inline)
+        track.background = a.shape(a.panel, 28)
+        val inset = a.dp(3)
+        track.setPadding(inset, inset, inset, inset)
+        for ((i, button) in buttons.withIndex()) {
+            val params = if (inline) LinearLayout.LayoutParams(-2, -2, 1f)
+                else LinearLayout.LayoutParams(-1, -2).apply { if (i > 0) topMargin = a.dp(4) }
+            track.addView(button, params)
         }
-        for (start in tabs.indices step cols) {
-            val row = a.box(true)
-            if (start > 0) a.space(4)
-            row.background = a.shape(a.panel, 28)
-            row.setPadding(a.dp(3), a.dp(3), a.dp(3), a.dp(3))
-            for (i in start until start + cols) {
-                row.addView(buttons[i], LinearLayout.LayoutParams(if (cols < tabs.size) 0 else -2, -2, 1f))
-            }
-            a.body.addView(row, -1, -2)
-        }
+        a.body.addView(track, -1, -2)
     }
 
     class Day @JvmOverloads constructor(p: Pace, day: Long, now: Long = System.currentTimeMillis() / 1000) {

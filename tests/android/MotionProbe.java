@@ -18,6 +18,7 @@ import java.util.*;
 public final class MotionProbe {
     final Main a;
     long down;
+    final FamilyGlyph[] references={new FamilyGlyph(0),new FamilyGlyph(1),new FamilyGlyph(2),new FamilyGlyph(3)};
     private MotionProbe(Main activity){a=activity;}
     static void check(boolean ok,String why){if(!ok)throw new AssertionError("Dock B: "+why);}
     static void tick(int count){while(count-->0)ShadowLooper.getShadowMainLooper().idleFor(Duration.ofMillis(16));}
@@ -106,18 +107,33 @@ public final class MotionProbe {
     void press(int n){
         Dock d=root();Bitmap rest=draw(d.bar);
         float x=slot(n)+a.dp(n==3?-27:27),y=base();
-        send(ACTION_DOWN,x,y);tick(10);check(d.tab(n).isPressed(),"pressed "+n);
+        send(ACTION_DOWN,x,y);
+        check(d.tab(n).isPressed() && !d.tab(n).playing() && d.settle==null,"press on DOWN only "+n);
+        if(ValueAnimator.areAnimatorsEnabled())check(d.tab(n).press.isStarted() && d.tab(n).press.getDuration()==210,"pressure clock");
+        tick(10);check(d.tab(n).isPressed(),"pressed "+n);
         Bitmap held=draw(d.bar);int changed=0;
         for(int j=0;j<held.getHeight();j++)for(int i=0;i<held.getWidth();i++)if(held.getPixel(i,j)!=rest.getPixel(i,j)){
             check(Math.abs(i+d.bar.getLeft()-slot(n))<=a.dp(15) && Math.abs(j-held.getHeight()/2)<=a.dp(15),"extra pressed halo "+n);changed++;
         }
         check(changed>0,"no pressed feedback "+n);held.recycle();
-        send(ACTION_CANCEL,x,y);tick(18);Bitmap end=draw(d.bar);
+        send(ACTION_CANCEL,x,y);check(!d.tab(n).isPressed(),"release on CANCEL");tick(18);Bitmap end=draw(d.bar);
         check(!d.tab(n).isPressed() && rest.sameAs(end),"cancel press "+n);end.recycle();rest.recycle();
+    }
+    void catalogFrame(Dock.Tab tab,Bitmap actual){
+        // Draw the catalogue independently at the live phase, not the tab's own drawable.
+        Bitmap ref=Bitmap.createBitmap(tab.getWidth(),tab.getHeight(),Bitmap.Config.ARGB_8888);
+        Canvas c=new Canvas(ref);float side=a.dp(25)*1.04f*tab.pressure;
+        c.translate(tab.getWidth()/2f,tab.getHeight()/2f);c.translate(-side/2,-side/2);
+        references[tab.index].draw(c,side,a.fg,tab.phase,false);
+        check(actual.sameAs(ref),"catalogue shape / ink "+tab.index+" phase="+tab.phase);
+        ref.recycle();
     }
     void retap(int n) throws Exception {
         at(n);Dock.Tab t=root().tab(n);Bitmap before=draw(t);save(n+"-before");
+        catalogFrame(t,before);
         tap(n);ValueAnimator clock=t.motion;check(t.playing(),"start retap "+n);
+        check(clock.getDuration()==new int[]{640,570,560,470}[n] && clock.getStartDelay()==0 &&
+            clock.getInterpolator() instanceof android.view.animation.LinearInterpolator,"catalogue clock "+n);
         Set<Integer> poses=new HashSet<>();int peak=0;
         for(int k=1;k<=44;k++){
             tick(1);
@@ -126,7 +142,7 @@ public final class MotionProbe {
             if(t.phase<=0 || t.phase>=1 || Math.abs(t.pressure-1)>.0001f)continue;
             // Tab alone, on transparency: no disc, page, pressure or colour can
             // substitute for real changing glyph contours at their native size.
-            Bitmap frame=draw(t);int hash=1,delta=0;
+            Bitmap frame=draw(t);catalogFrame(t,frame);int hash=1,delta=0;
             for(int y=0;y<frame.getHeight();y++)for(int x=0;x<frame.getWidth();x++){
                 int alpha=Color.alpha(frame.getPixel(x,y));hash=31*hash+alpha;
                 if(Math.abs(alpha-Color.alpha(before.getPixel(x,y)))>96)delta++;
@@ -161,9 +177,18 @@ public final class MotionProbe {
         at(0);check(((Explore)plot).drag,"plot did not own scrub");send(ACTION_CANCEL,graph.centerX(),graph.centerY());tick(2);
         a.scroll.scrollTo(0,0);tick(2);
         send(ACTION_DOWN,x,y);send(ACTION_MOVE,x-w*.36f,y);tick(2);progress(.36f);send(ACTION_UP,x-w*.36f,y);
-        tick(8);check(d.tab(1).playing(),"swipe destination");tick(42);at(1);retap(1);
+        check(d.settle!=null && d.settle.getDuration()==316,"swipe spring");
+        int frames=0;
+        while(d.settle!=null && frames<26){
+            check(a.page==0 && d.tab(0).isSelected() && !d.tab(1).isSelected() && d.tab(1).motion==null,"arrival before confirmation");
+            tick(1);frames++;
+        }
+        at(1);check(d.tab(1).playing() && d.tab(1).phase<.05f,"arrival on confirmation");
+        ValueAnimator swipe=d.tab(1).motion;
+        tick(50-frames);check(d.tab(1).motion==swipe && d.tab(1).phase>0,"single swipe arrival");
         int saved=a.dp(42);a.scroll.scrollTo(0,saved);saved=a.scroll.getScrollY();tick(2);
-        tap(3);tick(4);check(d.tab(3).playing() && d.active>1 && d.active<3 && d.tab(2).motion==null,"explicit response before settle");
+        tap(3);check(d.tab(3).playing() && !d.tab(1).playing() && d.settle!=null && a.page==1,"tap starts with page");
+        tick(4);check(d.tab(3).playing() && d.active>1 && d.active<3 && d.tab(2).motion==null,"explicit response before settle");
         tick(44);at(3);retap(3);
         View command=find(a.body,null);check(command!=null,"ordinary settings button");
         Rect b=bounds(command);float bx=b.left+.22f*b.width(),by=b.centerY();
@@ -180,10 +205,22 @@ public final class MotionProbe {
         d=root(); // Gateway may rebuild the root once its arrival has finished.
         tap(3);check(d.tab(3).playing(),"explicit arrival");
         tap(1);check(!d.tab(3).playing() && d.tab(3).phase==0 && d.tab(1).playing(),"superseded arrival");
-        tick(48);at(1);
+        tick(48);at(1);retap(1);
         tap(1);check(d.tab(1).playing(),"retap before new target");
         tap(0);check(!d.tab(1).playing(),"previous tab still moving");
         tick(48);at(0);retap(0);
+        // Interrupt an unconfirmed drag after release. Completing Back must not dispatch it.
+        ValueAnimator plan=d.tab(0).motion,activity=d.tab(1).motion;
+        send(ACTION_DOWN,slot(0),base());send(ACTION_MOVE,slot(.74f),base());send(ACTION_UP,slot(.74f),base());
+        check(d.settle!=null && d.tab(1).motion==activity && a.page==0,"crossed without confirmation");
+        check(d.back(),"cancel pending swipe");d.settle.end();at(0);
+        check(d.tab(1).motion==activity && d.tab(0).motion==plan,"cancelled settle emitted arrival");
+        // A confirmed swipe with no remaining distance plays now, Back does not.
+        send(ACTION_DOWN,slot(0),base());send(ACTION_MOVE,slot(1),base());
+        check(!d.tab(1).playing() && a.page==0,"drag to exact destination");
+        send(ACTION_UP,slot(1),base());at(1);check(d.tab(1).playing(),"snap confirmation");
+        check(d.back(),"back after snap");d.settle.end();at(0);
+        check(d.tab(0).motion==plan && !d.tab(1).playing(),"back replayed arrival");
         scale(0);press(3);
         Dock.Tab keyboard=root().tab(3);
         check(keyboard.requestFocusFromTouch() && keyboard.isFocused() && !keyboard.isSelected(),"focus independent of selection");

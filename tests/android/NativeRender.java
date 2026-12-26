@@ -330,6 +330,7 @@ public class NativeRender {
         click("Ajustes");assertEquals(3,a.page);frame("settings");assertNull(find(a.body,"Bloquear agora"));
         assertNull(find(a.body,"Saldo estimado"));
         assertNotNull(find(a.body,"Uso do plano"));
+        appearance("Sistema");
         for(String mode:new String[]{"Sistema","Claro","Escuro"}) {
             TextView option=(TextView)find(a.body,mode);assertNotNull(mode,option);
             assertTrue(mode,option.getHeight()>=a.dp(48));
@@ -372,6 +373,30 @@ public class NativeRender {
         assertEquals(checks+1,a.refreshes);assertFalse(a.job().isEmpty());assertEquals(1,a.authAttempts);
         a.s.pref.edit().remove("job").commit();
         System.out.println("profile "+profile+" accent="+Integer.toHexString(a.accent)+" night="+night+" font="+a.font()+" ledger="+a.count("ledger")+" labels="+a.count("labels")+" pp=NULL delegated=2 aliases=0 cancel=OK PASS");
+    }
+    void appearance(String selected){
+        TextView system=(TextView)find(a.body,"Sistema");
+        ViewGroup track=(ViewGroup)system.getParent();
+        assertEquals(3,track.getChildCount());
+        Bitmap image=draw(track);
+        for(String name:new String[]{"Sistema","Claro","Escuro"}){
+            TextView item=(TextView)find(a.body,name);assertSame(track,item.getParent());
+            boolean on=selected.equals(name);
+            android.view.accessibility.AccessibilityNodeInfo info=item.createAccessibilityNodeInfo();
+            assertTrue(info.isCheckable());assertEquals(on,info.isChecked());assertEquals(on,item.isSelected());
+            assertEquals(name,item.getText().toString());assertFalse(item.getPaint().isUnderlineText());
+            for(android.graphics.drawable.Drawable icon:item.getCompoundDrawables())assertNull(icon);
+            assertEquals(on?a.bg:a.fg,item.getCurrentTextColor());
+            int x=item.getLeft()+item.getWidth()/2;
+            assertEquals(name,on?a.accent:a.panel,image.getPixel(x,item.getTop()+a.dp(2)));
+            assertEquals(name,on?a.accent:a.panel,image.getPixel(x,item.getBottom()-a.dp(3)));
+        }
+        image.recycle();
+        Dock d=a.dock;
+        assertEquals(a.dp(67),d.bar.getHeight());assertEquals(a.dp(286),d.bar.getWidth());
+        assertEquals(a.dp(17),d.getHeight()-d.getPaddingBottom()-d.bar.getBottom());
+        assertEquals(a.dp(112),a.scroll.getChildAt(0).getPaddingBottom());
+        for(int i=0;i<4;i++)assertTrue(d.tab(i).getWidth()>=a.dp(48));
     }
     void motion(boolean night) throws Exception {
         start(night?"390dark":"390light",night,false);
@@ -677,7 +702,7 @@ public class NativeRender {
                 assertNull(a.dialog);assertEquals(i,a.s.pref.getInt("pace_palette",-1));
                 int color=a.accent;a.palette();assertEquals(color,a.accent);
                 if(i>0)assertTrue(accents.add(color));
-                frame("theme-"+theme+"-"+i);
+                appearance(theme);frame("theme-"+theme+"-"+i);
             }
         }
         click("Sistema");assertEquals(0,a.s.pref.getInt("appearance",-1));

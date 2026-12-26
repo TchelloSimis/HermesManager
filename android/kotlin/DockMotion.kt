@@ -45,11 +45,4 @@ object DockMotion {
         val w = sqrt((1f - damping * damping).toDouble())
         return minOf(1.0, 1 - exp(-damping * u) * (cos(w * u) + damping / w * sin(w * u))).toFloat()
     }
-
-    @JvmStatic fun ease(t: Float): Float {
-        val u = t.coerceIn(0f, 1f)
-        return u * u * (3 - 2 * u)
-    }
-
-    @JvmStatic fun turn(t: Float): Float = 60 * (.91f * ease(t / .76f) + .09f * ease((t - .76f) / .24f))
 }

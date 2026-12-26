@@ -12,7 +12,7 @@ Copyright (c) Microsoft Corporation. [MIT](https://github.com/microsoft/onnxrunt
 
 ## Google Material Symbols Rounded
 
-[Google, Material Design Icons](https://github.com/google/material-design-icons/tree/master/symbols/web), Apache License 2.0. Os caminhos SVG de `materialsymbolsrounded/<nome>_fill1_24px.svg` foram adaptados para VectorDrawable (`android/res/drawable/ic_*.xml`); o velocímetro também tem adaptação em `DockGlyph.kt`. Não é necessário baixar a fonte. SHA-256 dos SVGs de referência cujos caminhos foram conferidos:
+[Google, Material Design Icons](https://github.com/google/material-design-icons/tree/master/symbols/web), Apache License 2.0. Os caminhos SVG de `materialsymbolsrounded/<nome>_fill1_24px.svg` foram adaptados para VectorDrawable (`android/res/drawable/ic_*.xml`). `android/kotlin/FamilyGlyph.kt` adapta os desenhos e as poses de Tchello Icons 0.1.1 para Canvas. A engrenagem da família (`campus_md_settings`) e os controles de fechar e atualizar (`campus_md_close` e `campus_md_refresh`) derivam de [Google Material Icons](https://github.com/google/material-design-icons), sob a mesma licença. Não é necessário baixar a fonte. SHA-256 dos SVGs de referência da série Rounded (o antigo `settings` não é mais o ícone do dock):
 
 - `bar_chart`: `4dcae612430829a14c5d91da7bd304ff8465e29f93b057123f4d8618d54fde00`
 - `dns`: `3d8a31dd33867807e7f20f7f0bbeef7c59fc66ce69077b97a65797f2f065f7ab`

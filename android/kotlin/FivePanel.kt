@@ -44,7 +44,7 @@ object FivePanel {
         val pad = a.dp(if (compact) 10 else 14)
         val room = a.dp(minOf(506, a.width() - if (a.narrow()) 32 else 40))
         val captionWidth = PaceUI.weight(a.label("Semana", 15, a.fg), 620).paint.measureText("Semana")
-        val stack = week && (room - a.dp(4)) / 2 < captionWidth + a.dp(6) + 2 * pad + a.label("✓",16,a.fg).paint.measureText("✓")
+        val stack = week && (room - a.dp(4)) / 2 < captionWidth + a.dp(6) + 2 * pad
         a.space(10)
         val tabs = a.box(!stack).apply { tag = "allowances" }
         fun add(isShort: Boolean, caption: String, left: Double, at: Long, reset: Long, old: Boolean) {
@@ -60,18 +60,14 @@ object FivePanel {
             val near = if (selected || !week) radius else a.dp(8).toFloat()
             val start = if (isShort) radius else near
             val end = if (isShort) near else radius
+            val surface = if (!selected) a.panel else if (week) a.soft else a.tint
             val shape = GradientDrawable().apply {
-                setColor(if (selected) a.tint else a.panel)
+                setColor(surface)
                 cornerRadii = if (stack) floatArrayOf(start,start,start,start,end,end,end,end)
                     else floatArrayOf(start,start,end,end,end,end,start,start)
             }
             tile.background = RippleDrawable(ColorStateList.valueOf((ink and 0xffffff) or 0x20000000),shape,null)
-            val label = a.box(true)
-            a.flex(label, PaceUI.weight(a.label(caption, 15, ink), 620))
-            if (week) label.addView(a.label("✓", 16, ink).apply {
-                if (!selected) visibility = View.INVISIBLE
-            })
-            tile.addView(label, -1, -2)
+            tile.addView(PaceUI.weight(a.label(caption, 15, ink), 620), -1, -2)
             val amount = "${a.number(left)}%"
             val large = PaceUI.weight(a.label(amount, if (week && !stack) 38 else 44, ink), 660)
             large.letterSpacing = -.04f
@@ -83,7 +79,7 @@ object FivePanel {
             tile.addView(object : View(a) {
                 override fun onDraw(c: Canvas) {
                     val h = height.toFloat()
-                    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Screen.blend(if (selected) a.tint else a.panel, ink, .22f) }
+                    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Screen.blend(surface, ink, .22f) }
                     c.drawRoundRect(0f,0f,width.toFloat(),h,h,h,paint)
                     if (left > 0) {
                         paint.color = ink

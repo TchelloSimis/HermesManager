@@ -31,6 +31,10 @@ public final class FivePanelChecks {
             assertNotNull(tag,tile);assertTrue(tag,tile.isShown());
             assertTrue(tag+" height="+tile.getHeight(),tile.getHeight()>a.dp(95));
             n.exposed(tile);
+            assertFalse(words(tile).contains("✓"));
+            android.graphics.Bitmap pixels=draw(tile);
+            assertEquals(tag,tile.isSelected()?a.soft:a.panel,pixels.getPixel(tile.getWidth()/2,a.dp(4)));
+            pixels.recycle();
         }
     }
     static void run(NativeRender n) throws Exception {

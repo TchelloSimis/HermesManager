@@ -198,10 +198,9 @@ object Controls {
         a.touch(computer, a.panel, 20) { computerSheet(a) }
         a.flex(row, computer)
         PaceUI.gap(a, row, 7)
-        val sync = PaceUI.symbol(a, "sync", 48)
+        val sync = PaceUI.icon(a, R.drawable.ic_refresh)
         sync.contentDescription = "Sincronizar agora"
         ReadingState.setting(sync, "sync")
-        SessionViews.action(sync)
         a.touch(sync, a.soft, 22) { a.request("sync") }
         sync.isEnabled = !a.busy && !a.testing
         if (!sync.isEnabled) sync.alpha = .55f

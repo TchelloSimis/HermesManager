@@ -3,14 +3,10 @@ package br.com.tchello.pace
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
@@ -35,72 +31,11 @@ object PaceUI {
         box.addView(View(a), a.dp(n), a.dp(n))
     }
 
-    /** Study 04 artwork on a 24-unit grid; build paths once rather than during draws. */
-    @JvmStatic fun symbol(a: Main, kind: String, size: Int): View {
-        val path = Path()
-        val dots = if (kind == "palette") floatArrayOf(7f, 11f, 10f, 7f, 15f, 7f, 17f, 11f) else null
-        with(path) {
-            when (kind) {
-                "desktop", "terminal", "cli", "pc" -> {
-                    addRect(3f, 5f, 21f, 17f, Path.Direction.CW)
-                    moveTo(1f, 20f); lineTo(23f, 20f)
-                }
-                "celular", "mobile" -> {
-                    addRoundRect(6f, 2f, 18f, 22f, 2f, 2f, Path.Direction.CW)
-                    moveTo(11f, 18f); lineTo(13f, 18f)
-                }
-                "sync" -> {
-                    addArc(4f, 4f, 20f, 20f, 210f, 130f)
-                    addArc(4f, 4f, 20f, 20f, 30f, 130f)
-                    moveTo(3f, 5f); lineTo(3f, 10f); lineTo(8f, 10f)
-                    moveTo(16f, 14f); lineTo(21f, 14f); lineTo(21f, 19f)
-                    moveTo(3f, 10f); lineTo(7f, 6f); moveTo(17f, 18f); lineTo(21f, 14f)
-                }
-                "chart" -> {
-                    moveTo(3f, 4f); lineTo(3f, 20f); lineTo(21f, 20f)
-                    moveTo(6f, 8f); lineTo(11f, 13f); lineTo(14f, 11f); lineTo(20f, 16f)
-                }
-                "model" -> {
-                    addRoundRect(3f, 7f, 21f, 19f, 2f, 2f, Path.Direction.CW)
-                    moveTo(12f, 3f); lineTo(12f, 7f)
-                    moveTo(8f, 12f); lineTo(8f, 14f); moveTo(16f, 12f); lineTo(16f, 14f)
-                }
-                "palette" -> {
-                    moveTo(21f, 11f); cubicTo(21f, -1f, 2f, -1f, 2f, 12f)
-                    cubicTo(2f, 19f, 11f, 24f, 14f, 21f)
-                    cubicTo(16f, 19f, 11f, 16f, 17f, 16f); quadTo(21f, 16f, 21f, 11f)
-                }
-                else -> {
-                    moveTo(3f, 6f); quadTo(3f, 3f, 6f, 3f); lineTo(18f, 3f)
-                    quadTo(21f, 3f, 21f, 6f); lineTo(21f, 15f); quadTo(21f, 18f, 18f, 18f)
-                    lineTo(9f, 18f); lineTo(3f, 21f); close()
-                    moveTo(8f, 9f); lineTo(16f, 9f); moveTo(8f, 13f); lineTo(13f, 13f)
-                }
-            }
-        }
-        val view = object : View(a) {
-            private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                style = Paint.Style.STROKE
-            }
-            override fun onDraw(canvas: Canvas) {
-                val scale = a.dp(22) / 24f
-                canvas.save()
-                canvas.translate(width / 2f - 12 * scale, height / 2f - 12 * scale)
-                canvas.scale(scale, scale)
-                ink.color = a.accent
-                ink.strokeWidth = 1.9f
-                canvas.drawPath(path, ink)
-                if (dots != null) {
-                    ink.strokeWidth = 2.8f
-                    canvas.drawPoints(dots, ink)
-                }
-                canvas.restore()
-            }
-        }
-        if (size >= 38) view.background = a.shape(a.panel, size / 2)
-        return view
+    internal fun icon(a: Main, resource: Int) = ImageView(a).apply {
+        scaleType = ImageView.ScaleType.CENTER
+        setImageResource(resource)
+        setColorFilter(a.accent)
+        SessionViews.action(this)
     }
 
     /** Refresh this sheet only. Coalesce deadlines crossed together; never start a sync. */
@@ -149,10 +84,9 @@ object PaceUI {
             labels.addView(a.label(subtitle, 14, a.muted), -1, -2)
             a.flex(head, labels)
         }
-        val close = a.button("×", false, dialog::dismiss)
-        close.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 24f)
+        val close = icon(a, R.drawable.ic_close)
         close.contentDescription = "Fechar"
-        close.setPadding(0, 0, 0, 0)
+        a.touch(close, a.tint, 24, dialog::dismiss)
         head.addView(close, a.dp(48), a.dp(48))
         panel.addView(head, -1, -2)
         val scroll = ScrollView(a)

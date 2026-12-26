@@ -5,7 +5,6 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.SystemClock
 import android.view.Gravity
@@ -86,8 +85,7 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
         setBackgroundColor(a.bg)
         addView(deck, -1, -1)
         bar = Capsule()
-        val barWidth = minOf(a.dp(286), a.dp(a.width() - 30))
-        val lp = LayoutParams(barWidth, a.dp(67), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        val lp = LayoutParams(a.dp(286), a.dp(67), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         lp.bottomMargin = a.dp(17)
         addView(bar, lp)
         setOnApplyWindowInsetsListener { _, insets ->
@@ -98,6 +96,14 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
             setPadding(b.left, b.top, b.right, b.bottom)
             insets
         }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // Em janela estreita, ceder a margem externa antes de encolher os alvos.
+        val safe = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+        val targets = pages.size * a.dp(48) + bar.paddingLeft + bar.paddingRight
+        bar.layoutParams.width = minOf(safe, a.dp(286), maxOf(targets, safe - a.dp(30)))
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     fun requestStatus() {
@@ -329,42 +335,41 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
         animator.start()
     }
 
-    fun choose(n: Int, explicit: Boolean) {
-        if (dead || explicit && n == target) return
+    fun choose(n: Int, explicit: Boolean) = navigate(n, explicit, swipe = false)
+
+    private fun navigate(n: Int, explicit: Boolean, swipe: Boolean) {
+        if (dead) return
+        if (explicit && n == target) {
+            // Um clique pode antecipar a chegada de um swipe ainda assentando.
+            tab(n).arrive()
+            return
+        }
         if (groupSettling) settle?.end()
         cancelSettle()
-        // Toque explícito responde já. No arrasto, aguardar a soltura e a
-        // entrada no destino final, sem acionar as abas atravessadas.
         if (n != a.page) tab(a.page).cancelArrival()
         if (explicit) tab(n).arrive()
         if (!ValueAnimator.areAnimatorsEnabled() || abs(n - active) < .001f) {
-            if (!explicit && n != a.page) tab(n).arrive()
-            finish(n)
+            finish(n, swipe)
             return
         }
         target = n
         val animator = spring(active, n.toFloat())
         settle = animator
-        var pending = !explicit && n != a.page
-        animator.addUpdateListener {
-            move(it.animatedValue as Float)
-            if (pending && Math.round(active) == n) {
-                pending = false
-                tab(n).arrive()
-            }
-        }
+        animator.addUpdateListener { move(it.animatedValue as Float) }
         animator.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
                 if (animation !== settle) return
                 settle = null
                 target = -1
-                finish(n)
+                finish(n, swipe)
             }
         })
         animator.start()
     }
 
-    fun finish(n: Int) {
+    fun finish(n: Int) = finish(n, swipe = false)
+
+    private fun finish(n: Int, swipe: Boolean) {
         if (dead) return
         val old = a.page
         if (old != n) pendingTap?.discardTap()
@@ -372,6 +377,8 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
         a.page = n
         visit(n)
         display(n)
+        // Dispare na confirmação, antes de notificações e consultas. Voltar e CANCEL são silenciosos.
+        if (swipe && old != n) tab(n).arrive()
         updateBack()
         if (old == n && !isInTouchMode) pageFocus?.requestFocus()
         pageFocus = null
@@ -554,7 +561,7 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
         eligible = false
         if (local) settleGroup(n == next) else {
             pager?.finish(false)
-            choose(n, false)
+            navigate(n, explicit = false, swipe = true)
         }
     }
 
@@ -606,10 +613,9 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
     }
 
     inner class Tab(@JvmField val index: Int) : View(a) {
-        @JvmField val glyph: Drawable
+        private val glyph = FamilyGlyph(index)
         private var badge = false
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
-        @JvmField val parts = DockGlyph(index)
         @JvmField val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         @JvmField var phase = 0f
         @JvmField var pressure = 1f
@@ -617,13 +623,6 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
         @JvmField var press: ValueAnimator? = null
 
         init {
-            val icon = when (index) {
-                0 -> R.drawable.ic_speed
-                1 -> R.drawable.ic_bar_chart
-                2 -> R.drawable.ic_dns
-                else -> R.drawable.ic_settings
-            }
-            glyph = checkNotNull(androidx.appcompat.content.res.AppCompatResources.getDrawable(a, icon)).mutate()
             if (index == 3) updateBadge(Releases.available(a) != null)
             else contentDescription = a.heading(index)
             isFocusable = true
@@ -655,7 +654,9 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
 
         fun cancelArrival() {
             if (!playing()) return
-            motion?.cancel()
+            val previous = motion
+            motion = null
+            previous?.cancel()
             phase = 0f
             invalidate()
         }
@@ -665,7 +666,7 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
             phase = 0f
             val animator = ValueAnimator.ofFloat(0f, 1f)
             motion = animator
-            animator.duration = DockGlyph.DURATION[index].toLong()
+            animator.duration = glyph.durationMs.toLong()
             animator.interpolator = LinearInterpolator()
             animator.addUpdateListener {
                 phase = it.animatedValue as Float
@@ -673,7 +674,7 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
             }
             animator.addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
-                    if (index == 2 && pendingStatus && !dead) postOnAnimation(status)
+                    if (animation === motion && index == 2 && pendingStatus && !dead) postOnAnimation(status)
                 }
             })
             animator.start()
@@ -681,8 +682,12 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             val handled = super.onTouchEvent(e)
-            // Um ancestral rolável pode adiar a liberação visual além do UP.
-            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) isPressed = false
+            // Não herdar o atraso visual de um contêiner externo. O clique continua nativo.
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> if (handled && isEnabled) isPressed = true
+                MotionEvent.ACTION_MOVE -> if (e.x < 0 || e.x >= width || e.y < 0 || e.y >= height) isPressed = false
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> isPressed = false
+            }
             return handled
         }
 
@@ -718,17 +723,17 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
             val f = emphasis(index, active)
             val side = a.dp(25) * glyphScale() * (if (reduced) 1f else pressure)
             val ink = Screen.blend(a.accent, a.fg, f)
-            paint.color = ink
-            glyph.setTint(ink)
-            glyph.alpha = if (reduced && isPressed) 204 else 255
             c.save()
             c.translate(width / 2f, height / 2f)
             if (isFocused && !isInTouchMode) {
-                val dx = a.dp(9).toFloat()
-                val radius = a.dp(2).toFloat()
-                c.drawRoundRect(-dx, a.dp(16.5f).toFloat(), dx, a.dp(19.5f).toFloat(), radius, radius, paint)
+                paint.color = ink
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = a.dp(2).toFloat()
+                c.drawCircle(0f, 0f, minOf(width / 2f - paint.strokeWidth, a.dp(22).toFloat()), paint)
             }
-            parts.draw(c, index, glyph, paint, side, if (reduced) 0f else phase)
+            c.translate(-side / 2f, -side / 2f)
+            val color = if (reduced && isPressed) (ink and 0xffffff) or (204 shl 24) else ink
+            glyph.draw(c, side, color, if (reduced) 0f else phase, layoutDirection == LAYOUT_DIRECTION_RTL)
             c.restore()
             if (badge) {
                 val x = width / 2f + a.dp(12)

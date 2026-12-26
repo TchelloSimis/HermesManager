@@ -300,10 +300,6 @@ object PlanUse {
         if (canSplit) {
             val rest = maxOf(0.0, observed - assigned)
             pair(a, card, a.label("Sem atribuição", 15, a.fg), percent(rest), "plan-rest", dot = other)
-            if (rest > 1e-8) {
-                PaceUI.gap(a, card, 6)
-                card.addView(a.label("Só as estimativas completas são descontadas do uso medido.", 14, a.muted), -1, -2)
-            }
         } else if (observed.isFinite()) {
             card.addView(a.label("Estimativas acima da leitura", 15, a.fg), -1, -2)
         }
@@ -335,7 +331,6 @@ object PlanUse {
             "unstable" -> "As estimativas divergiram do uso observado. É preciso validar de novo."
             "unidentified" -> "Ainda não é possível separar o consumo de cada tarefa."
             "no_activity" -> "Nenhuma atividade da assinatura nesta janela."
-            "collecting" -> if (short) "Cada bloco reúne 15 min de atividade." else "Cada bloco reúne 2 h de atividade."
             else -> null
         }
         val heading = a.label("Estimativa em grupo", 18, a.fg).apply { isAccessibilityHeading = true }
@@ -350,7 +345,12 @@ object PlanUse {
             pair(a, page, a.label(label, 15, a.muted), value, "plan-group-$tag")
         }
         if (group.train > 0 || group.checks > 0 || group.reason == "collecting") {
-            stat("Blocos de treino", group.train, "train", 6)
+            val duration = when {
+                group.reason != "collecting" -> ""
+                short -> " · 15 min"
+                else -> " · 2 h"
+            }
+            stat("Blocos de treino$duration", group.train, "train", 6)
             stat("Blocos de validação", group.checks, "checks", 3)
         }
         if (group.active || group.assigned > 0) stat("Blocos atribuídos no histórico", group.assigned, "assigned")

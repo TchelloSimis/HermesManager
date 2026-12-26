@@ -223,46 +223,11 @@ object Controls {
         val coverage = a.s.pref.getString("coverage_summary", "").orEmpty()
         if (coverage.isNotBlank()) box.addView(a.label(coverage, 15, a.fg), -1, -2)
         if (a.s.pref.getBoolean("partial", false)) box.addView(a.label("Perfis incompletos", 15, a.error), -1, -2)
-        PaceUI.sheet(a, "Computador", box)
-    }
-
-    private fun privacy(a: Main) {
-        val box = a.box(false)
-        PaceUI.gap(a, box, 12)
-        box.addView(PaceUI.weight(a.label("Histórico no celular", 17, a.fg), 620), -1, -2)
         val short = FivePanel.present(a) || a.s.db.rawQuery("SELECT 1 FROM five_hour LIMIT 1", null).use { it.moveToFirst() }
-        if (short) fact(a, box, "Janela de 5 h", "Até 70 dias")
-        fact(a, box, if (short) "Demais leituras" else "Leituras do plano", "Até 90 dias")
-        fun group(name: String, content: LinearLayout.() -> Unit) {
-            PaceUI.gap(a, box, 7)
-            box.addView(View(a).also { it.setBackgroundColor(a.track) }, -1, a.dp(1))
-            val head = a.box(true)
-            a.flex(head, PaceUI.weight(a.label(name, 16, a.accent), 570))
-            val fold = SessionViews.Fold(a)
-            head.addView(fold, a.dp(24), a.dp(24))
-            val details = a.box(false).apply(content)
-            details.visibility = View.GONE
-            head.contentDescription = name
-            SessionViews.action(head)
-            fold.expanded(head, false)
-            a.touch(head, Color.TRANSPARENT, 10) {
-                val open = details.visibility == View.GONE
-                details.visibility = if (open) View.VISIBLE else View.GONE
-                fold.expanded(head, open)
-            }
-            box.addView(head, -1, -2)
-            box.addView(details, -1, -2)
-        }
-        group("Conversas") {
-            fact(a, this, "Mensagens", "Só no computador")
-            fact(a, this, "Apelidos", "Só no celular")
-            fact(a, this, "Títulos", "Com permissão")
-            addView(a.label("Títulos podem aparecer nas capturas de tela e nos Recentes.", 15, a.muted), -1, -2)
-        }
-        if (Releases.repo(Releases.slug(a))) group("GitHub") {
-            addView(a.label("Ao buscar atualizações, o GitHub recebe seu endereço IP.", 15, a.muted), -1, -2)
-        }
-        PaceUI.sheet(a, "Privacidade", box)
+        if (short) fact(a, box, "Histórico de 5 h", "Até 70 dias")
+        fact(a, box, if (short) "Demais leituras" else "Histórico no celular", "Até 90 dias")
+        box.addView(a.label("Títulos podem aparecer nas capturas de tela e nos Recentes.", 15, a.muted), -1, -2)
+        PaceUI.sheet(a, "Computador", box)
     }
 
     @JvmStatic fun settings(a: Main) {
@@ -294,8 +259,9 @@ object Controls {
                 test.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             }
         }
-        section(a, "Aplicativo")
-        entry(a, "Privacidade", last = !Releases.repo(Releases.slug(a))) { privacy(a) }
-        Releases.section(a)
+        if (Releases.repo(Releases.slug(a))) {
+            section(a, "Aplicativo")
+            Releases.section(a)
+        }
     }
 }

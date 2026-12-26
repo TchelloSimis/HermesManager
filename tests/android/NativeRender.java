@@ -337,10 +337,16 @@ public class NativeRender {
             assertEquals(mode,mode.equals("Sistema"),option.isSelected());
             assertEquals(mode,1,option.getLineCount());assertEquals(mode,0,option.getLayout().getEllipsisCount(0));
         }
-        for(String label:new String[]{"Computador","Privacidade","Previsões","Paleta"}) {
+        assertNull(find(a.body,"Privacidade"));
+        for(String label:new String[]{"Computador","Previsões","Paleta"}) {
             click(label);View sheet=a.dialog.findViewById(android.R.id.content);
             assertNotNull(find(sheet,"Fechar"));String text=sheetText(sheet);
             assertFalse(text,text.contains("Janela de 5 h"));
+            if(label.equals("Computador")) {
+                assertTrue(text,text.contains("Até 90 dias"));
+                assertTrue(text,text.contains("Recentes"));
+                assertFalse(text,text.contains("Até 70 dias"));
+            }
             if(label.equals("Previsões")) {
                 long end=System.nanoTime()+5_000_000_000L;
                 while(sheet.findViewWithTag("prediction-ready")==null && System.nanoTime()<end){Thread.sleep(10);settle();}
@@ -672,9 +678,13 @@ public class NativeRender {
         // Restore the seeded weekly cycle: the reset fixture deliberately put
         // these rows before its last renewal.
         a.p=a.s.load();a.forecast=Projection.make(a.p,a.q);
-        a.go(0);settle();assertTrue(sheetText(a.body).contains("Em Ver tudo, escolha outra métrica"));
+        a.go(0);settle();
+        assertTrue(sheetText(a.body).contains("Ainda sem estimativas para este período."));
+        assertFalse(sheetText(a.body).contains("Em Ver tudo"));
         click("Ver toda a atividade do ciclo");assertEquals(Screen.CYCLE,a.scope);
-        assertFalse(sheetText(a.body).contains("Em Ver tudo"));assertNotNull(a.body.findViewWithTag("usage-metric"));
+        assertFalse(sheetText(a.body).contains("Em Ver tudo"));
+        assertFalse(sheetText(a.body).contains("Selecione outra métrica"));
+        assertNotNull(a.body.findViewWithTag("usage-metric"));
     }
     @Test public void preferences() throws Exception {
         start("390prefs",true,false);
@@ -933,7 +943,7 @@ public class NativeRender {
         assertTrue(sheetText(computer).contains(a.message));
         store.incomplete=false;a.syncWorker();drainWorker();assertTrue(a.message.isEmpty());assertEquals(3,store.syncs);
         assertFalse(sheetText(find(a.body,"Computador")).contains("Coleta incompleta"));
-        click("Privacidade");android.app.Dialog sheet=a.dialog;d=a.dock;
+        click("Computador");android.app.Dialog sheet=a.dialog;d=a.dock;
         a.gatewayResult(false,null,"",a.epoch);settle();assertSame(d,a.dock);assertSame(sheet,a.dialog);
         sheet.dismiss();settle();assertNotSame(d,a.dock);assertEquals(reads,a.refreshes);
         assertTrue(d.dead);assertFalse(d.isAttachedToWindow());draw(a.dock).recycle();

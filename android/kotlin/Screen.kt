@@ -188,8 +188,6 @@ object Screen {
             line(status.ifEmpty { "Aguardando leituras" }, 19, a.fg)
             if (estimated(a)) line(estimate(a), 15, a.accent)
             if (a.p.t > 0) line("Saldo observado · ${a.percent(a.p.left)} · ${instant(a, a.p.t)}", 15, a.muted)
-            PaceUI.gap(a, box, 8)
-            line("Estimativa semanal por modelo Claude", 15, a.muted)
             PaceUI.sheet(a, "Consumo por sessão", box)
             return
         }

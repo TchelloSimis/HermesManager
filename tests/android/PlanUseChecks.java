@@ -64,6 +64,7 @@ public final class PlanUseChecks {
         a.five = new FiveHour.Result(t,t+1800,86,false,"",history,new TreeMap<>(),Collections.emptySet());
         View v = sheet(a);
         value(v,"plan-rest","5%");
+        assertFalse(words(v).contains("Só as estimativas completas"));
         value(v,"plan-before","20%");
         value(v,"plan-observed","10%");
         value(v,"plan-assigned","2%");
@@ -264,7 +265,12 @@ public final class PlanUseChecks {
                 db.execSQL("UPDATE attribution_v2 SET reason=?,disagreements=0,excluded=0 WHERE short=1",new Object[]{reason});
                 assertTrue(v.findViewWithTag("plan-week").performClick());
                 assertTrue(v.findViewWithTag("plan-short").performClick());
-                assertNotNull(v.findViewWithTag("plan-group-reason"));
+                if (reason.equals("collecting")) {
+                    value(v,"plan-group-state","Em treino");
+                    assertNull(v.findViewWithTag("plan-group-reason"));
+                    assertTrue(words(v).contains("Blocos de treino · 15 min"));
+                    assertFalse(words(v).contains("Cada bloco reúne"));
+                } else assertNotNull(v.findViewWithTag("plan-group-reason"));
                 assertFalse(words(v).contains(reason) || words(v).contains("Bot Chat") || words(v).contains("Oculto"));
             }
             value(v,"plan-group-train","0 de 6");

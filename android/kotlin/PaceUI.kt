@@ -167,7 +167,7 @@ object PaceUI {
                 a.explain("Vínculo com o computador",
                     "1. Conecte o celular e o computador ao Tailscale.\n\n" +
                         "2. Envie o pedido ao Hermes do computador e aprove a instalação.\n\n" +
-                        "3. Transfira o pair.json em privado. Toque em Escolher arquivo de vínculo e abra o arquivo. " +
+                        "3. Transfira o pair.json em privado e selecione-o no app. " +
                         "Apague a cópia após a sincronização. Nunca envie o convite pelo chat.")
             }
         } else {

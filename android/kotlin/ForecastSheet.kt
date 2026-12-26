@@ -130,7 +130,6 @@ internal class ForecastSheet(private val a: Main) {
                 val count = if (weight.count == 1) "1 comparação" else "${weight.count} comparações"
                 pair(details, label, "${a.percent(100 * weight.mini)} · $count")
             }
-            details.addView(a.label("O histórico recebe o restante. Com menos de três comparações por prazo, os pesos são iguais.", 14, a.muted), -1, -2)
         }
         if (stale) body.addView(a.label("Última leitura", 15, a.muted), -1, -2)
         balance()

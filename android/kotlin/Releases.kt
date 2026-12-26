@@ -321,11 +321,7 @@ object Releases {
             a.touch(this, a.panel, 20) {
                 if (settings(a)) PaceUI.sheet(a, "Atualizações", Panel(a))
             }
-            val top = a.dp(4).toFloat()
-            val bottom = a.dp(20).toFloat()
-            val shape = a.shape(a.panel, 20).apply {
-                cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
-            }
+            val shape = a.shape(a.panel, 20)
             background = RippleDrawable(ColorStateList.valueOf((a.fg and 0xffffff) or 0x20000000), shape, null)
             val title = PaceUI.weight(a.label("Atualizações", 16, a.fg), 550)
             if (a.large() || a.narrow()) {

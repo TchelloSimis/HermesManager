@@ -549,8 +549,7 @@ object ActivityRows {
             list.addView(a.label(reason, 15, a.muted), -1, -2)
         } else {
             if (percent && !s.shares) {
-                val action = if (set.preview) "Em Ver tudo, escolha outra métrica" else "Selecione outra métrica"
-                list.addView(a.label("Ainda sem estimativas para este período. $action para ver os totais.", 14, a.muted), -1, -2)
+                list.addView(a.label("Ainda sem estimativas para este período.", 14, a.muted), -1, -2)
             } else if (percent && !all.pp.isFinite() && !all.partialShare) list.addView(a.label("Estimativas parciais", 14, a.muted), -1, -2)
             if (s.metric == API_COST && !all.usd.isFinite()) list.addView(a.label("— Sem preço ou dados suficientes", 14, a.muted), -1, -2)
             if (s.partial(all)) list.addView(a.label("* Soma parcial", 14, a.muted), -1, -2)

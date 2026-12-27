@@ -36,10 +36,11 @@ open class Pace {
     @JvmField val used = TreeMap<Long, Double>()
     @JvmField val hourly = TreeMap<Long, Double>()
     @JvmField val gaps: MutableSet<Long> = HashSet()
-    private val calendarGaps = HashSet<Long>()
-    // A timely full-to-empty renewal leaves no unobserved positive delta
-    // between the two endpoints. Forecast spans still break at the reset.
-    internal fun calendarCovered(h: Long) = h < t / HOUR && h !in calendarGaps && observed(h).isFinite()
+    internal enum class Cause { START, GAP, LATE, END, EXPIRED, RENEWAL, DEADLINE, RESTART, CORRECTION }
+    internal data class Interruption(val cause: Cause, val from: Long, val to: Long)
+    private val interruptions = TreeMap<Long, Interruption>()
+    private val calendarOnly = TreeMap<Long, Double>()
+    private val heldHours = HashSet<Long>()
     @JvmField val breaks: NavigableSet<Long> = TreeSet()
     @JvmField var t = 0L
     @JvmField var reset = 0L
@@ -70,13 +71,8 @@ open class Pace {
         }
         if (t > 0L && reset > t && reset < at) expiresAfter[t] = reset
         if (changed || at - t > MAX_GAP || u < previousUsed || previousUsed >= 100 || renewal <= at) {
-            val saturatedReset = t != 0L && previousUsed == 100.0 && u == 0.0 &&
-                renewal != reset && renewal > at && reset > t && at - t <= 450
-            if (!saturatedReset) {
-                if (t != 0L) calendarGaps.add(t / HOUR)
-                if (at % HOUR != 0L) calendarGaps.add(at / HOUR)
-            }
             if (t != 0L) {
+                calendarBreak(at, u, renewal)
                 breaks.add(at)
                 gaps.add(t / HOUR) // cauda incompleta, mesmo após dias sem leitura
             }
@@ -94,6 +90,65 @@ open class Pace {
     }
 
     open fun observed(h: Long): Double = hourly[h] ?: Double.NaN
+
+    // A calendar can account for an hour without having a continuous path
+    // for forecasts. Never put these differences in hourly, used or span.
+    private fun calendarBreak(at: Long, u: Double, renewal: Long) {
+        val elapsed = at - t
+        val valid = reset > t && renewal > at
+        // REPORT_OFFSET is a whole number of hours. A single UTC hour
+        // therefore also fixes the report day, including at midnight.
+        if (elapsed > MAX_GAP && elapsed <= 1500 && t / HOUR == at / HOUR &&
+            valid && renewal == reset && previousUsed <= u && u < 100) {
+            calendarOnly[at] = u - previousUsed
+            return
+        }
+        val cause = when {
+            elapsed > MAX_GAP -> Cause.GAP
+            !valid -> Cause.EXPIRED
+            // Frequent observations at the cap cover the calendar, not
+            // demand. Neither this plateau nor the reset adds a zero delta.
+            previousUsed == 100.0 && u == 100.0 && renewal == reset -> null
+            previousUsed == 100.0 && u == 0.0 && renewal != reset && elapsed <= 450 -> null
+            // Before the first use the entire week can roll forward with
+            // each zero reading, then settle within the last polling step.
+            previousUsed == 0.0 && u == 0.0 && elapsed <= 450 && renewal > reset &&
+                reset - t in WEEK - 1..WEEK && renewal - at in WEEK - elapsed..WEEK -> null
+            renewal != reset -> if (reset <= at || u == 0.0 && previousUsed > 0) Cause.RENEWAL else Cause.DEADLINE
+            u == 0.0 && previousUsed > 0 -> Cause.RESTART
+            else -> Cause.CORRECTION
+        }
+        if (cause == null) heldHours.add((at - 1) / HOUR)
+        else interruptions[at] = Interruption(cause, t, at)
+    }
+
+    internal fun calendarHeld(h: Long) = h in heldHours
+
+    // A cut ending exactly at the start belongs to the preceding hour.
+    internal fun interruption(from: Long, until: Long, now: Long): Interruption? =
+        interruptions.higherEntry(from)?.value?.takeIf { it.from < until && it.to <= now }
+
+    internal fun calendarObserved(h: Long, now: Long): Double {
+        val from = h * HOUR
+        if (now <= from) return Double.NaN
+        val until = minOf(from + HOUR, now)
+        var amount = observed(h)
+        fun addDelta(delta: Double) { amount = if (amount.isNaN()) delta else amount + delta }
+        // A clock behind the image must not expose later readings in the
+        // same bucket. Replay only the visible prefix of that one hour.
+        if (until < from + HOUR && now < t) {
+            amount = Double.NaN
+            var previous = used.floorEntry(from)?.value
+            for ((at, value) in used.subMap(from, false, until, true)) {
+                if (previous != null && at !in breaks) addDelta(value - previous)
+                previous = value
+            }
+        }
+        if (calendarOnly.isNotEmpty()) {
+            for (delta in calendarOnly.subMap(from, false, until, true).values) addDelta(delta)
+        }
+        return amount
+    }
 
     open fun sum(h: Long, n: Int): Double {
         if (n <= 0 || h > t / HOUR - n) return Double.NaN

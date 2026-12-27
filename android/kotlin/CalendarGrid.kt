@@ -50,11 +50,12 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
         val i = (a.day - first).toInt()
         if (i in days.indices && a.scope == Screen.DAY) {
             val value = when {
+                measured && days[i].count > 0 -> a.percent(days[i].total)
                 measured -> days[i].summary(a)
                 intervals[i] == 0L -> "Sem registros"
                 else -> ActivityRows.count(intervals[i]) + if (intervals[i] == 1L) " intervalo" else " intervalos"
             }
-            val suffix = if (!measured && partial(i)) " · dia parcial" else ""
+            val suffix = coverage(i)?.let { " · $it" }.orEmpty()
             stateDescription = "${a.date(Screen.start(a.day), "EEEE d MMMM")} · $value$suffix"
         }
         setOnClickListener {
@@ -97,10 +98,16 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
         return Screen.blend(Screen.blend(a.bg, a.tint, .8f), a.accent, intensity)
     }
 
-    fun partial(i: Int): Boolean {
-        if (measured) return days[i].count > 0 && days[i].complete < days[i].duration
-        val day = first + i
-        return intervals[i] > 0 && (day == today || Screen.start(day) < a.s.epoch || Screen.start(day + 1) > collected)
+    private fun issue(i: Int) = if (measured) days[i].issue else days[i].boundary(a.s.epoch, collected)
+
+    fun partial(i: Int) = valueAt(i) >= 0 && issue(i) != null
+
+    internal fun coverage(i: Int): String? {
+        val day = days[i]
+        if (valueAt(i) < 0 && !(measured && day.plateau != null)) return null
+        if (!measured) return day.note(issue(i), collected) { a.date(it, "HH:mm") }?.let { "Intervalos · $it" }
+        val note = day.note { a.date(it, "HH:mm") } ?: return null
+        return if (day.issue != null && day.complete < day.closed) "$note\n${day.coverage()}" else note
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -199,7 +206,8 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
         val title = if (measured) "Consumo observado" else "Intervalos de atividade"
         val scale = if (peak == 0.0) "Consumo observado nos dias com leitura: 0%."
             else "O tom mais intenso indica o maior valor diário neste calendário: $maximum."
-        val help = "$scale\n\nPontilhado: dia parcial\nBorda: dia selecionado\nVazio: sem dados\nPonto: fora do histórico"
+        val help = "$scale\n\nPontilhado: dia parcial. Selecione o dia para ver o motivo." +
+            "\nBorda: dia selecionado\nVazio: sem dados\nPonto: fora do histórico"
         line.contentDescription = "$title. $scale Toque para consultar os símbolos do calendário."
         a.touch(line, Color.TRANSPARENT, 12) { a.explain(title, help) }
         a.body.addView(line, -1, -2)

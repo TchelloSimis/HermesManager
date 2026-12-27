@@ -27,17 +27,19 @@ def report(c, epoch, stamp):
             break
         gaps += int(start-at > 900 or value > baseline)
         start, baseline = at, value
-    audit = []
-    alternative = bool(calibration.shares(c, epoch, stamp, [], []) or
-                       c.execute('select 1 from ledger where pp is not null limit 1').fetchone())
-    replay = pooled.project(c, epoch, stamp, alternative=alternative, audit=audit)
+    audit = []; refined = {}
+    primary_status = []
+    alternative = pooled.Alternative(c, calibration.shares(c, epoch, stamp, [], primary_status))
+    replay = pooled.project(c, epoch, stamp, alternative=alternative, audit=audit, refined=refined)
     if replay is None or not replay[0]:
         return {'status': 'no_pooled_result', 'last': last, 'gaps': gaps}
     shares, confirmed, status = replay
+    if alternative.current: status = primary_status[0] if primary_status else None
     groups = defaultdict(list)
     pending = 0
     for row in c.execute(telemetry.v2_queries(include_rowid=True)['ledger']):
         first, end, key = row[14], row[15], row[-1]
+        first = refined.get(key, first)
         if end > last:
             pending += 1
         elif start <= first <= end:

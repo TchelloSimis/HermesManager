@@ -30,8 +30,8 @@ object Screen {
     const val ALL = 2
     const val UNDATED = 3
 
-    @JvmStatic fun start(day: Long): Long = LocalDate.ofEpochDay(day).atStartOfDay(Main.SP).toEpochSecond()
-    @JvmStatic fun day(t: Long): Long = Instant.ofEpochSecond(t).atZone(Main.SP).toLocalDate().toEpochDay()
+    @JvmStatic fun start(day: Long): Long = LocalDate.ofEpochDay(day).atStartOfDay(Pace.REPORT_OFFSET).toEpochSecond()
+    @JvmStatic fun day(t: Long): Long = Instant.ofEpochSecond(t).atZone(Pace.REPORT_OFFSET).toLocalDate().toEpochDay()
     @JvmStatic fun cycle(p: Pace): Long = if (p.cycleStart > 0) p.cycleStart else p.begin
 
     // A renovação natural estima o eixo, não a primeira leitura nem o início da atividade.
@@ -386,36 +386,83 @@ object Screen {
         a.body.addView(track, -1, -2)
     }
 
-    class Day @JvmOverloads constructor(p: Pace, day: Long, now: Long = System.currentTimeMillis() / 1000) {
+    class Day @JvmOverloads constructor(p: Pace, day: Long, val now: Long = System.currentTimeMillis() / 1000) {
         @JvmField var count = 0
         @JvmField var complete = 0
         @JvmField var closed = 0
         @JvmField var partial = 0
         @JvmField var total = 0.0
         @JvmField val duration: Int
+        private val first = start(day)
+        private val end = start(day + 1)
+        private val cutoff = minOf(end, now)
+        private val latest = if (p.t <= now) p.t else p.used.floorKey(now) ?: 0L
+        internal val issue: Pace.Interruption?
+        internal val ongoing get() = (count > 0 || plateau != null) && now < end && issue == null
+        internal val plateau: String?
 
         init {
-            val first = start(day)
-            val end = start(day + 1)
-            val until = minOf(end, now)
-            duration = ((end - first + 3599) / 3600).toInt()
-            var h = first / 3600
-            while (h * 3600 < until) {
-                val x = p.observed(h)
+            val initial = p.used.firstEntry()?.key ?: 0L
+            var cut = p.interruption(first, cutoff, now) ?: boundary(initial, latest, p.deadline(latest))
+            duration = ((end - first) / Pace.HOUR).toInt()
+            for (at in first until cutoff step Pace.HOUR) {
+                val x = p.calendarObserved(at / Pace.HOUR, now)
                 if (x.isFinite()) {
                     total += x
                     count++
                 }
-                if ((h + 1) * 3600 <= until) {
+                val close = at + Pace.HOUR
+                if (close <= cutoff) {
                     closed++
-                    if (p.calendarCovered(h)) complete++ else if (x.isFinite()) partial++
+                    // A plateau can cover an hour without a measurable delta.
+                    val covered = initial <= at && latest >= close && p.interruption(at, close, now) == null
+                    if (covered && (x.isFinite() || p.calendarHeld(at / Pace.HOUR))) complete++
+                    else if (x.isFinite()) partial++
+                    else if (covered && cut == null) cut = Pace.Interruption(Pace.Cause.GAP, at, close)
                 }
-                h++
+            }
+            issue = cut
+            plateau = if (count > 0 || first >= cutoff) null else {
+                val samples = p.used.subMap(first, true, cutoff, cutoff < end)
+                when {
+                    samples.size < 2 -> null
+                    samples.values.all { it == 100.0 } -> "Limite atingido"
+                    cut == null && samples.values.all { it == 0.0 } -> "Saldo · 100%"
+                    else -> null
+                }
             }
         }
 
+        // Only a finished day needs a closing reading. Today is current through
+        // the last observation, even if the next clock hour has just started.
+        internal fun boundary(initial: Long, last: Long, expires: Long? = null): Pace.Interruption? = when {
+            first >= cutoff -> null
+            initial > first && initial <= cutoff -> Pace.Interruption(Pace.Cause.START, first, initial)
+            now >= end && last < end -> Pace.Interruption(Pace.Cause.END, last, end)
+            now < end && expires != null && expires <= now -> Pace.Interruption(Pace.Cause.EXPIRED, last, now)
+            now < end && (last !in first..now || now - last > Pace.MAX_GAP) -> Pace.Interruption(Pace.Cause.LATE, last, now)
+            else -> null
+        }
+
+        internal fun note(cut: Pace.Interruption? = issue, last: Long = latest, time: (Long) -> String): String? {
+            if (cut == null) return if (now < end) "Em andamento · até ${time(last)}" else null
+            val from = time(maxOf(first, cut.from))
+            val to = if (cut.to >= end) "24:00" else time(cut.to)
+            val reason = when (cut.cause) {
+                Pace.Cause.START -> "histórico desde $to"
+                Pace.Cause.GAP -> "sem leituras de $from a $to"
+                Pace.Cause.LATE -> if (last in first..now) "leitura atrasada · $from" else "sem leitura recente"
+                Pace.Cause.END -> if (last >= first) "última leitura às $from" else "sem leitura de fechamento"
+                Pace.Cause.EXPIRED -> "prazo vencido · $from–$to"
+                Pace.Cause.RENEWAL -> "renovação sem fechamento · $from–$to"
+                Pace.Cause.DEADLINE -> "mudança de prazo · $from–$to"
+                Pace.Cause.RESTART -> "reinício sem fechamento · $from–$to"
+                Pace.Cause.CORRECTION -> "correção do medidor · $from–$to"
+            }
+            return "Parcial · $reason"
+        }
+
         fun coverage(): String {
-            if (closed == 0) return "Primeira hora em andamento"
             val result = "$complete de $closed h completas"
             return when (partial) {
                 0 -> result
@@ -424,8 +471,13 @@ object Screen {
             }
         }
 
-        fun summary(a: Main): String = if (count == 0) "Sem leitura"
-            else a.percent(total) + if (complete < duration) " parcial" else ""
+        fun summary(a: Main): String = when {
+            plateau != null -> plateau
+            count == 0 -> "Sem leitura"
+            issue != null -> "${a.percent(total)} parcial"
+            ongoing -> "${a.percent(total)} · em andamento"
+            else -> a.percent(total)
+        }
     }
 
     @JvmStatic fun activity(a: Main) {
@@ -478,16 +530,19 @@ object Screen {
             card.contentDescription = "Alterar período"
             return
         }
-        val today = day(a.now())
+        val grid = a.body.findViewWithTag<CalendarGrid>("calendar")
+        val i = grid?.let { (a.day - it.first).toInt() } ?: -1
+        val stats = grid?.days?.getOrNull(i) ?: Day(a.p, a.day, a.now())
+        val today = day(stats.now)
         val control = a.box(true)
-        val stats = Day(a.p, a.day, a.now())
         val middle = a.box(false)
-        val samples = a.p.used.subMap(from, true, until, false)
+        val samples = a.p.used.subMap(from, true, minOf(until, stats.now + 1).coerceAtLeast(from), false)
         val single = if (samples.size == 1) samples.firstEntry() else null
         val sum = when {
             stats.count > 0 -> "${a.number(stats.total)}% do plano"
             samples.isEmpty() -> "Sem leitura do plano"
             single != null -> "Saldo · ${a.number(100 - single.value)}%"
+            stats.plateau != null -> stats.plateau
             else -> "Leituras isoladas"
         }
         val dayAmount = center(a, middle, sum, if (stats.count > 0) 19 else 16, a.fg)
@@ -517,10 +572,11 @@ object Screen {
             if (dir < 0) a.flex(control, middle)
         }
         card.addView(control, -1, -2)
-        if (stats.complete < stats.duration && stats.count > 0) {
-            val coverage = if (stats.complete < stats.closed) stats.coverage() else "Até ${a.date(a.p.t, "HH:mm")}"
-            center(a, card, coverage, 13, a.muted)
+        val coverage = grid?.takeIf { i in it.days.indices }?.coverage(i) ?: when {
+            stats.count > 0 || samples.size > 1 -> stats.note { a.date(it, "HH:mm") }
+            else -> null
         }
+        if (coverage != null) center(a, card, coverage, 13, a.muted)
         if (selected == null) return
         val hours = Explore(a, selected)
         if (selected.plottable) {

@@ -6,7 +6,7 @@ surcharge: ledger increments can cover multiple calls. Use the same marginal
 weights for receipts and owners. No balance, validation or budget across gaps.
 """
 from bisect import bisect_left
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from math import fsum
 from estimates import _RATES
 
@@ -35,7 +35,7 @@ def compatible(operation, tag):
     return aux == operation
 
 
-def reconcile(jobs, receipts, operations=None, *, matched_ids=None):
+def reconcile(jobs, receipts, operations=None, *, matched_ids=None, bindings=None, protected=None):
     """Match one disjoint sequence per increment, never net across owners.
 
     Integer checkpoints can lag callback timestamps (notably background
@@ -43,13 +43,36 @@ def reconcile(jobs, receipts, operations=None, *, matched_ids=None):
     different segment. Resolve contiguous runs first, then interleaved ones.
     """
     used=set(); matched=set(); ambiguous=set()
+    indexed={}
     for _ in range(2):
         claims={}; counts=Counter()
         for first,last,key,x,model,n in jobs:
             if key in matched or key in ambiguous:continue
             series=receipts[canonical(model)]
             lo=bisect_left(series,(first-60,)); hi=bisect_left(series,(last+1,))
-            if hi-lo<n or hi-lo>8192:continue
+            if hi-lo<n:continue
+            if hi-lo>8192:
+                if bindings is None or n>8192:continue
+                # A stale cumulative checkpoint can span days. Only groups
+                # with a possible final callback in the last minute matter.
+                # Index once; never truncate a set of competing solutions.
+                model=canonical(model)
+                if model not in indexed:
+                    by_tag=defaultdict(list)
+                    for row in series:by_tag[row[2]].append(row)
+                    indexed[model]=by_tag
+                tail=bisect_left(series,(last-60,),lo,hi)
+                if hi-tail>8192:continue
+                candidates=[]
+                for tag in {r[2] for r in series[tail:hi]}:
+                    group=indexed[model][tag]
+                    l=bisect_left(group,(first-60,));h=bisect_left(group,(last+1,))
+                    if h-l<n:continue
+                    if len(candidates)+h-l>8192:break
+                    candidates.extend(group[l:h])
+                else:
+                    series=candidates;lo=0;hi=len(series)
+                if series is not candidates:continue
             groups=defaultdict(list)
             for at,receipt,tag,v in series[lo:hi]:
                 if operations and key in operations and not compatible(operations[key],tag):
@@ -72,7 +95,10 @@ def reconcile(jobs, receipts, operations=None, *, matched_ids=None):
                 claims[key]=hits[0];counts.update(hits[0])
         for key,ids in claims.items():
             if any(counts[i]!=1 for i in ids):ambiguous.add(key)
-            else:matched.add(key);used.update(ids)
+            else:
+                matched.add(key);used.update(ids)
+                if bindings is not None:bindings[key]=ids
+                if protected is not None:protected[key].update(ids)
         if not claims:break
     if matched_ids is not None:
         matched_ids.update(used)
@@ -113,9 +139,178 @@ def correction(points):
     return factor
 
 
+def renewal_rate(history):
+    """Independent cold fallback for renewals, never an attribution itself.
+
+    A single-tick fit may have stopped on quantization noise. Fit on four
+    disjoint triples and score the frozen rate on twelve subsequent ticks.
+    No earlier slope, validation, receipt, or allocation is an input.
+    """
+    if len(history) != 24:
+        return None
+    train, holdout = list(history)[:12], list(history)[12:]
+    amount = fsum(y for w, y in train)
+    weight = fsum(w for w, y in train)
+    if amount < 6 or weight <= 0:
+        return None
+    rate = amount / weight
+    for i in range(0, 12, 3):
+        if abs(fsum(w * rate - y for w, y in train[i:i+3])) > 1.00000001:
+            return None
+    checks = [(w * rate, y, amount / 12) for w, y in holdout]
+    return rate if MeterRun.supported(checks) else None
+
+
+class MeterRun:
+    """Independent last resort for dense activity, not an Android 2h fit.
+
+    Use uninterrupted real meter intervals and a single predeclared feature
+    (input-equivalent text units). Score each new interval with *only* past
+    data. A failed check cannot erase a previously qualified prefix; a hard
+    break requires a new run, including training. Never inherit a balance.
+    """
+    def __init__(self, start, seed=None):
+        self.start = start
+        self.ticks = 0
+        self.seed = None  # Only a new, independent validation may supply one.
+        self.frozen = seed
+        self.phase = self.low = self.high = 0.
+        self.tail = 0
+        self.tail_error = 0.
+        self.validated = False
+        self.forecasts = deque(maxlen=24)
+        self.amount = self.weight = 0.
+        self.checks = deque(maxlen=24)
+        self.receipts = defaultdict(list)
+        self.jobs = []
+        self.prefix = None
+
+    def accept(self, at, delta, events, jobs):
+        w = fsum(weights(model, x)[1] for model, x, *_ in events)
+        if not w:
+            # A meter step without features is not a training example.
+            return not delta and not jobs
+        self.seed = None
+        if self.ticks >= 6 and self.amount >= 6:
+            rate = self.amount / self.weight
+            predicted = w * rate
+            if abs(predicted - delta) > 1.00000001:
+                return False
+            self.checks.append((predicted, delta, self.amount / self.ticks))
+            self.forecasts.append((w, delta, rate, self.amount / self.ticks))
+            checks, method = self.checks, 'meter'
+            passed = self.supported(checks)
+            if not passed and len(self.forecasts) >= 18:
+                checks, method = self.triplets(), 'meter-triplets'
+                rate = self.forecasts[-3][2]
+                passed = self.supported(checks)
+            if passed:
+                self.seed = self.frozen = rate
+                self.validated = True
+                self.phase = self.low = self.high = self.tail_error = 0.
+                self.tail = 0
+                mae = fsum(abs(p-y) for p,y,b in checks)/len(checks)
+                self.prefix = at, self.amount + delta, self.weight + w, rate, len(checks), mae, method
+        if self.seed is None and self.frozen is not None:
+            self.check_tail(at, w, delta)
+        self.ticks += 1
+        self.weight += w
+        self.amount += delta
+        for model, x, end, receipt, tag in events:
+            self.receipts[canonical(model)].append((end, receipt, tag, x))
+        self.jobs.extend(jobs)
+        return True
+
+    def triplets(self):
+        # Integer rounding can make predicting zero win at low activity.
+        # Check disjoint triples, newest first. Freeze BOTH forecasts before
+        # each triple; never fit using the first two outcomes of that triple.
+        rows = list(self.forecasts)
+        groups = []
+        for end in range(len(rows), 2, -3):
+            part = rows[end-3:end]
+            rate, baseline = part[0][2:]
+            groups.append((rate * fsum(r[0] for r in part),
+                           fsum(r[1] for r in part), 3 * baseline))
+        return groups
+
+    def check_tail(self, at, w, delta):
+        # A quiet tail can corroborate a frozen rate, never certify another
+        # one. Every cumulative reading must admit a common rounding phase.
+        error = self.frozen * w - delta
+        self.tail += 1
+        self.tail_error += abs(error)
+        self.phase += error
+        self.low = min(self.low, self.phase)
+        self.high = max(self.high, self.phase)
+        if self.high - self.low >= 1 - 1e-8:
+            self.frozen = None
+            return
+        amount = self.amount + delta
+        if not self.validated and (self.tail < 3 or amount < 1 or
+                                   abs(self.phase) > max(.5, .15 * amount)):
+            return
+        method = 'meter-tail' if self.validated else 'meter-renewal'
+        self.prefix = (at, amount, self.weight + w, self.frozen, self.tail,
+                       self.tail_error / self.tail, method)
+
+    @staticmethod
+    def supported(checks):
+        if len(checks) < 6 or any(abs(p-y) > 1.00000001 for p,y,b in checks):
+            return False
+        predicted, actual, _ = zip(*checks)
+        observed = fsum(actual)
+        error = fsum(abs(p-y) for p,y,b in checks)
+        baseline = fsum(abs(b-y) for p,y,b in checks)
+        return (observed >= 6 and len(set(actual)) > 1 and
+                max(predicted)-min(predicted) > 1e-8 and
+                error + 1e-8 < min(observed, baseline) and
+                abs(fsum(predicted)-observed) <= max(1., .15*observed))
+
+    def publish(self, results, available, audit, credits=None, protected=None):
+        if not self.prefix or available <= 0:
+            return 0
+        end, amount, weight, rate, checks, mae, method = self.prefix
+        closed = [job for job in self.jobs if job[1] <= end]
+        if not any(job[2] not in results for job in closed):
+            return 0
+        # Include competing claims, even already-priced ones. A counter
+        # spanning the run boundary cannot earn a new share here.
+        jobs = [job[:6] for job in closed]
+        matched = reconcile(jobs, self.receipts, {job[2]: job[6] for job in closed},protected=protected)
+        mass = {k: weights(m,x)[1] for first,last,k,x,m,n in jobs
+                if k in matched and first > self.start}
+        needed = {k:w for k,w in mass.items() if k not in results}
+        if not needed:
+            return 0
+        spent = fsum(results[k] for _,_,k,*_ in jobs if k in results)
+        reserve = max(0., weight-fsum(mass.values())) * min(rate, amount/weight)
+        budget = min(available, amount-spent-reserve)
+        if budget <= 0:
+            return 0
+        unit = min(rate, budget/fsum(needed.values()))
+        additions = {k:w*unit for k,w in needed.items()}
+        if fsum(additions.values()) > budget+1e-8:
+            return 0
+        results.update(additions)
+        if credits is not None and method in ('meter','meter-triplets'):
+            credits.append((self.start,end,amount,1,min(rate,amount/weight),method))
+        elif credits is not None and method=='meter-renewal' and checks>=6:
+            # No transferable validation: only an invitation to independently
+            # score a frozen local fit on the next disjoint group.
+            credits.append((self.start,end,amount,1,rate,method))
+        if audit is not None:
+            audit.append(dict(start=self.start, end=end, method=method, checks=checks,
+                              provisional=method in ('meter-renewal', 'meter-tail'),
+                              matched=len(mass), increments=len(jobs), added=len(additions),
+                              reserved_pp=reserve, observed=amount, error_pp=mae))
+        return len(additions)
+
+
 class Segment:
     def __init__(self, start, seed=None):
         self.seed_fit = seed
+        self.end = self.cold_prefix = None
         self.renewed = False
         self.prefix = None
         self.delayed = False
@@ -132,6 +327,7 @@ class Segment:
         self.receipts = defaultdict(list)
         self.pending = []
         self.total = [0., 0.]
+        self.training_weight = [0., 0.]
         self.block = [0., 0.]
         self.used = 0.
         self.closed = 0.
@@ -213,7 +409,7 @@ class Segment:
             if operation is not None:
                 self.operations[key] = operation
 
-    def close(self, y, eligible, partial=False):
+    def close(self, y, eligible, partial=False, *, quiet=None):
         # Test the next block BEFORE updating either slope. The in-progress
         # prefix may veto publication, but cannot help a model qualify.
         if not self.block[0] and not y:
@@ -235,6 +431,16 @@ class Segment:
             keep = {j for j in self.valid if abs(predictions[j]-y) <= 1.00000001}
             if not keep:
                 return False
+            # A new check can lose the comparison against the mean even
+            # without an outlier. Remember evidence, never shares or approval.
+            prior = self._winner()
+            if prior is not None and self.end is not None:
+                spans = [(self.start, self.end, self.used, len(self.checks[prior]))]
+                if quiet and quiet > self.end and prior in keep and y > 0:
+                    # The last real partial was already supported before the
+                    # idle edge. Debit it separately, never as a new check.
+                    spans.append((self.end, quiet, y, 0))
+                self.cold_prefix = prior, self.rates[prior], spans
             self.valid = keep
             if eligible and not partial:
                 for j in keep:
@@ -247,7 +453,11 @@ class Segment:
             self.total[j] += w
         if not partial:
             self.closed += y
-            self.rates = [self.closed / w for w in self.total]
+            # A partial block still needs a budget and receipt reserve,
+            # but neither its weight nor its movement belongs in the fit.
+            for j,w in enumerate(self.block):
+                self.training_weight[j] += w
+            self.rates = [self.closed / w for w in self.training_weight]
             self.blocks.append((eligible, y))
             if not self.training and self.closed >= 6:
                 n = sum(ok for ok,_ in self.blocks)
@@ -291,14 +501,44 @@ class Segment:
                 return self.seed_fit[0]
         return None
 
-    def publish(self, results, available, *, audit=None):
+    def _historical(self, results, available, audit, protected):
+        # Include late competitors in reconciliation, then admit only whole
+        # matches inside each debit. No seed, correction, credit or live status.
+        j, rate, spans = self.cold_prefix
+        bindings = {}
+        reconcile(self.jobs, self.receipts, self.operations, bindings=bindings, protected=protected)
+        for left, right, moved, checks in spans:
+            part = Segment(left)
+            part.used = moved
+            receipts = set()
+            for model, series in self.receipts.items():
+                for row in series:
+                    if left < row[0] <= right:
+                        part.receipts[model].append(row)
+                        receipts.add(row[1])
+                        part.total[j] += weights(model, row[3])[j]
+            part.jobs = [job for job in self.jobs if left < job[1] <= right]
+            matches = {k for first,_,k,*_ in part.jobs if first > left and k in bindings
+                       and receipts.issuperset(bindings[k])}
+            ids = {r for k in matches for r in bindings[k]}
+            paid = fsum(results[k] for _,_,k,*_ in part.jobs if k in results)
+            part._allocate(results, available, audit, None, matches, ids, j, rate, checks)
+            available -= max(0., moved - paid)  # hold the reserve; primary already debited
+
+    def publish(self, results, available, *, audit=None, credits=None, protected=None):
         j = self.qualify()
+        if j is None and self.cold_prefix and self.provisional() is None:
+            return self._historical(results, available, audit, protected)
         if j is None and self.prefix and self.provisional() is None:
-            return self.earlier().publish(results,available,audit=audit)
+            return self.earlier().publish(results,available,audit=audit,protected=protected)
         if j is None:j=self.provisional()
         if j is None:return None
         ids = set() if audit is not None else None
-        matches=reconcile(self.jobs,self.receipts,self.operations,matched_ids=ids)
+        matches=reconcile(self.jobs,self.receipts,self.operations,matched_ids=ids,protected=protected)
+        rate = self.rates[j] if self._cold(j) else self.seed_fit[1]
+        return self._allocate(results, available, audit, credits, matches, ids, j, rate)
+
+    def _allocate(self, results, available, audit, credits, matches, ids, j, rate, historical=None):
         jobs=[(k,weights(model,x)) for _,_,k,x,model,n in self.jobs if k in matches]
         if not jobs:return None
         # Preserve every primary estimate. An unowned receipt consumes capacity
@@ -307,7 +547,6 @@ class Segment:
         budget = min(available, self.used - fsum(results[k] for _,_,k,*_ in self.jobs if k in results))
         remaining = self.total[j] - fsum(w for pp,w in existing)
         cold = self._cold(j)
-        rate = self.rates[j] if cold else self.seed_fit[1]
         # Reserve unmatched weight at the segment scale even when the
         # primary consumed less than the cost proxy would have estimated.
         reserve = max(0., self.total[j] - fsum(w[j] for k,w in jobs))
@@ -339,12 +578,16 @@ class Segment:
                     if rec not in ids:
                         kind = 'compression' if tag[3] == 'compression' else 'unmatched'
                         other[kind].append(weights(model, v)[j] * min(rate, self.used/self.total[j]))
-            audit.append(dict(start=self.start, checks=len(self.checks[j] if cold else self.fresh),
-                              warm=not cold, provisional=self.qualify() is None, matched=len(matches), increments=len(self.jobs),
+            checks = len(self.checks[j] if cold else self.fresh) if historical is None else historical
+            audit.append(dict(start=self.start, checks=checks,
+                              warm=not cold and historical is None, provisional=not historical and self.qualify() is None,
+                              matched=len(matches), increments=len(self.jobs),
                               adjustment=adjustment, reserve={k:(len(v),fsum(v)) for k,v in other.items()}))
         if not missing or fsum(missing.values()) > budget + 1e-8:
             return None
         results.update(missing)
+        if credits is not None and self.qualify() is not None:
+            credits.append((self.start,self.end,self.used,j,min(rate,self.used/self.total[j]),'block'))
         if not cold:
             # No fabricated Android training count for a previous regime.
             return None

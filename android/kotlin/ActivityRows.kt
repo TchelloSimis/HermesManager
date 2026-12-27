@@ -122,7 +122,8 @@ object ActivityRows {
     class SetOfRows private constructor(
         @JvmField val source: String, @JvmField val from: Long, @JvmField val to: Long,
         @JvmField val filter: Int, @JvmField val preview: Boolean,
-        private val hourly: Boolean, @JvmField val shortWindow: Boolean, hasShortShare: Boolean
+        private val hourly: Boolean, @JvmField val shortWindow: Boolean, hasShortShare: Boolean,
+        private val segments: WeeklySegments? = null
     ) {
         constructor(name: String, from: Long, to: Long, type: Int, home: Boolean) :
             this(name, from, to, type, home, false, false, false)
@@ -170,12 +171,33 @@ object ActivityRows {
         internal fun routines() = SetOfRows(source, from, to, 2, preview, false, shortWindow, shareColumn != null)
 
         // A retained editor needs the predicate, not the page's list of titles.
-        internal fun predicate() = SetOfRows(source, from, to, filter, preview, hourly, shortWindow, shareColumn != null)
+        internal fun predicate() = SetOfRows(source, from, to, filter, preview, hourly, shortWindow, shareColumn != null, segments)
 
         fun hour(index: Int): SetOfRows {
             val at = from + index * 3600L
-            return SetOfRows(source, at, minOf(at + 3600, to), filter, false, true, shortWindow, shareColumn != null)
+            return SetOfRows(source, at, minOf(at + 3600, to), filter, false, true, shortWindow, shareColumn != null, segments)
         }
+
+        internal fun checkedDay(a: Main): SetOfRows {
+            if (!ledger || preview || hourly || a.scope != Screen.DAY || from <= 0 || to - from != Pace.DAY) return this
+            val proof = weeklySegments(a, this) ?: return this
+            return SetOfRows(source, from, to, filter, false, false, false, false, proof)
+        }
+
+        internal val segmented get() = segments != null
+        internal fun sameSegments(period: SetOfRows) = segments == period.segments
+        internal val ceiling get() = segments?.ceiling ?: 100
+        internal fun supports(first: Long, last: Long) = segments?.ranges?.any { first in it && last in it } ?: true
+        internal fun known(cutoff: Long) = knownWeekly(cutoff) + when {
+            segments == null -> ""
+            segments.ranges.isEmpty() -> " AND 0"
+            else -> segments.ranges.joinToString(" ", " AND CASE ", " ELSE 0 END") {
+                "WHEN first_at>=${it.first} AND last_at<=${it.last} THEN 1"
+            }
+        }
+
+        internal fun weeklyGap(cutoff: Long) =
+            "NOT coalesce((${known(cutoff)}) OR (${pendingWeekly(cutoff)}),0)"
 
         @JvmOverloads fun hoursSql(cutoff: Long = 0): String {
             // Unplaceable intervals count towards the day, never an individual bar.
@@ -196,17 +218,20 @@ object ActivityRows {
             // Column 24 must stay NULL when even one component is unknown.
             val x = shareColumn
             if (x != null) {
-                append(",CASE WHEN min(CASE WHEN origin='assinatura' AND typeof($x) IN ('integer','real')")
-                append(" AND $x BETWEEN 0 AND 100 THEN 1 ELSE 0 END)=1 AND sum($x)<=100 THEN sum($x) END")
+                val valid = if (segmented) known(if (cutoff > 0) cutoff else Long.MAX_VALUE)
+                    else "origin='assinatura' AND typeof($x) IN ('integer','real') AND $x BETWEEN 0 AND 100"
+                append(",CASE WHEN min(CASE WHEN $valid THEN 1 ELSE 0 END)=1")
+                append(" AND sum($x)<=$ceiling THEN sum($x) END")
             } else append(",NULL")
             append(if (events) ",NULL AS api_usd" else ",${ApiCost.aggregate} AS api_usd")
             // Display only. Keep column 24 strict for sorting, charts and reconciliation.
             if (ledger && !shortWindow && filter == 0 && cutoff > 0) {
-                val known = knownWeekly(cutoff)
-                val pending = "origin='assinatura' AND pp IS NULL AND last_at>$cutoff"
-                append(",sum(CASE WHEN $known THEN pp END)")
-                append(",min(CASE WHEN ($known) OR ($pending) THEN $cutoff ELSE 0 END)")
-            } else append(",NULL,0")
+                val known = known(cutoff)
+                val sum = "sum(CASE WHEN $known THEN pp END)"
+                append(",CASE WHEN $sum<=$ceiling THEN $sum END")
+                append(",$cutoff,count(CASE WHEN $known THEN 1 END)")
+                append(",count(CASE WHEN ${pendingWeekly(cutoff)} THEN 1 END)")
+            } else append(",NULL,0,0,0")
         }
 
         fun rowMatch() = when (filter) {
@@ -251,11 +276,26 @@ object ActivityRows {
 
         @JvmField val usd = if (c.isNull(25)) Double.NaN else c.getDouble(25)
 
-        val subtotal = if (c.isNull(26)) Double.NaN else c.getDouble(26).takeIf { it in 0.0..100.0 } ?: Double.NaN
+        val subtotal = if (c.isNull(26)) Double.NaN else c.getDouble(26)
         val partialShare get() = !pp.isFinite() && subtotal.isFinite()
-        private val coveredUntil = c.getLong(27)
+        private val cutoff = c.getLong(27)
+        private val estimated = c.getLong(28)
+        private val pending = c.getLong(29)
+        // Count ledger intervals, not calls or percentage points. A later pending
+        // interval must never turn an earlier gap into a supported prefix.
+        val weeklyGaps = if (cutoff > 0) n - estimated - pending else 0L
+        fun weeklyCoverage(): String {
+            if (pending > 0 && pending == n) return "Aguarda leitura"
+            if (weeklyGaps == 0L || n == 1L) return ""
+            val coverage = "${count(estimated)} de ${count(n)} intervalos"
+            return when (pending) {
+                0L -> coverage
+                1L -> "$coverage · 1 pendente"
+                else -> "$coverage · ${count(pending)} pendentes"
+            }
+        }
         fun subtotalLabel(a: Main) = weekly(a, subtotal) +
-            if (coveredUntil > 0) " até ${a.date(coveredUntil, "HH:mm")}" else " parcial"
+            if (cutoff > 0 && weeklyGaps == 0L) " até ${a.date(cutoff, "HH:mm")}" else " parcial"
 
         fun metric(chosen: Int): Int {
             if (chosen in 0 until EVENTS) return chosen
@@ -350,12 +390,64 @@ object ActivityRows {
     private fun knownWeekly(cutoff: Long) =
         "origin='assinatura' AND typeof(pp) IN ('integer','real') AND pp BETWEEN 0 AND 100 AND last_at<=$cutoff"
 
+    private fun pendingWeekly(cutoff: Long) = "origin='assinatura' AND pp IS NULL AND last_at>$cutoff"
+
+    internal fun renewal(p: Pace, before: Long, after: Long): Boolean {
+        val old = p.deadline(before) ?: return false
+        val next = p.deadline(after) ?: return false
+        return old > before && next > maxOf(old, after) &&
+            (old <= after || p.used[after] == 0.0 && p.used.getValue(before) > 0)
+    }
+
+    private data class WeeklySegments(val ranges: List<LongRange> = emptyList(), val ceiling: Int = 0)
+
+    // Check only vetoed days and amounts above one window. A range is (base,end];
+    // never apportion an interval across a gap, correction or renewal.
+    private fun weeklySegments(a: Main, set: SetOfRows): WeeklySegments? {
+        val p = a.p
+        if (p.used.size < 2 || (p.breaks.ceiling(set.from) ?: Long.MAX_VALUE) >= set.to) return null
+        val sql = " FROM ledger WHERE first_at>=?1 AND first_at<?2 AND last_at>=first_at AND last_at<?2 AND ${knownWeekly(p.t)}"
+        if (weeklyPeriod(p, set)) {
+            a.s.db.rawQuery("SELECT sum(pp)$sql", set.args).use { c ->
+                if (!c.moveToFirst() || c.isNull(0) || c.getDouble(0) <= 100) return null
+            }
+        }
+        // A gap splits comparable readings but never replenishes the budget.
+        // Include all roots, routines and dates in the overlapping cycles.
+        val resets = p.breaks.filterTo(TreeSet()) { renewal(p, p.used.lowerKey(it), it) }
+        val from = resets.floor(set.from) ?: p.used.firstKey()
+        val until = resets.ceiling(set.to) ?: (p.t + 1)
+        val args = arrayOf(from.toString(), until.toString())
+        val amounts = mutableMapOf<Long, Double>()
+        fun end(base: Long) = p.used.lowerKey(p.breaks.higher(base) ?: (p.t + 1)) ?: base
+        a.s.db.rawQuery("SELECT first_at,last_at,pp$sql", args).use { c ->
+            while (c.moveToNext()) {
+                val first = c.getLong(0)
+                val base = p.breaks.lower(first) ?: p.used.firstKey()
+                if (first <= base || c.getLong(1) > end(base)) continue
+                amounts[base] = (amounts[base] ?: 0.0) + c.getDouble(2)
+            }
+        }
+        val ranges = mutableListOf<LongRange>()
+        val spent = mutableMapOf<Long, Double>()
+        for ((base, amount) in amounts) {
+            val last = end(base)
+            if ((p.deadline(base) ?: 0L) <= last) continue
+            val cycle = resets.floor(base) ?: from
+            val total = (spent[cycle] ?: 0.0) + amount
+            if (total > 100 || !(amount <= p.span(base, last))) return WeeklySegments()
+            spent[cycle] = total
+            if (last >= set.from && base < set.to) ranges.add(base + 1..last)
+        }
+        return WeeklySegments(ranges, 100 * spent.size)
+    }
+
     @JvmStatic fun available(a: Main, set: SetOfRows): Boolean {
         if (set.shareColumn == null || set.from <= 0 || set.to == Long.MAX_VALUE || set.to <= set.from) return false
         if (!set.shortWindow && !weeklyPeriod(a.p, set)) return false
         if (set.filter == 0 && !set.shortWindow) {
-            val sql = "SELECT 1${set.where} AND ${knownWeekly(a.p.t)} LIMIT 1"
-            return a.s.db.rawQuery(sql, set.args).use { it.moveToFirst() }
+            val sql = "SELECT sum(pp)${set.where} AND ${set.known(a.p.t)}"
+            return a.s.db.rawQuery(sql, set.args).use { it.moveToFirst() && !it.isNull(0) && it.getDouble(0) <= set.ceiling }
         }
         return a.s.db.rawQuery(set.rank(WEEKLY, 0, 1), set.args).use { it.moveToFirst() && !it.isNull(24) }
     }
@@ -365,11 +457,15 @@ object ActivityRows {
         val first = p.used.ceilingKey(set.from) ?: return false
         val last = p.used.floorKey(set.to - 1) ?: return false
         if (first > last || p.used.size < 2) return false
+        if (set.segmented) return true
         // The ledger stores independently attributed percentage points.
         // A reset splits meter deltas, not the calendar day's ranked rows.
         // Never derive a delta by subtracting readings across the boundary.
         if (first < Screen.cycle(p) && p.breaks.subSet(first, false, last, true).any {
-            p.deadline(it - 1) == p.deadline(it)
+            // Calendar-only coverage (e.g. frequent readings at the cap)
+            // must not suppress a verified historical ledger share. Keep
+            // the same-deadline guard for a true interruption or correction.
+            p.deadline(it - 1) == p.deadline(it) && p.interruption(it - 1, it, p.t) != null
         }) return false
         return true
     }
@@ -441,7 +537,7 @@ object ActivityRows {
             } else {
                 val archive = if (from == 0L) "" else assistant(db)
                 hasArchive = archive.isNotEmpty()
-                val data = SetOfRows(source, from, until, group, preview)
+                val data = SetOfRows(source, from, until, group, preview).checkedDay(a)
                 val counters = totals(a, data)
                 shares = available(a, data)
                 val manual = a.metric in 0..API_COST
@@ -583,6 +679,9 @@ object ActivityRows {
         if (stack) controls.addView(metric, -1, -2) else a.flex(controls, metric)
         controls.addView(total, if (stack) -1 else -2, -2)
         list.addView(controls, -1, -2)
+        if (s.metric == WEEKLY && s.shares && all?.partialShare == true && all.weeklyGaps > 0) {
+            list.addView(a.label(all.weeklyCoverage(), 14, a.muted), -1, -2)
+        }
     }
 
     /** [from, until), in Unix seconds. Neither reads nor writes the activity filters. */

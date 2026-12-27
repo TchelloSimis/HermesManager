@@ -21,7 +21,8 @@ internal class SessionUsage @JvmOverloads constructor(
     private val byActor = linkedMapOf<String?, Part>()
     private val actorColumn: String
     private val shareColumn: String
-    private val cutoff = a.p.t
+    private val meter = a.p
+    private val cutoff = meter.t
     private val scope = set.where + set.rowMatch()
     private val args = set.rowArgs(row)
 
@@ -36,12 +37,13 @@ internal class SessionUsage @JvmOverloads constructor(
     init {
         // Automatic units come from the ranking before its hour filter. All detail
         // queries still use the original WHERE, including span, t and origin.
-        val period = if (!set.preview && a.scope == Screen.DAY && a.hour >= 0 &&
-            set.from > 0 && set.to - set.from <= 3600L
+        // A retained alias editor can outlive the image that certified a day.
+        val period = if (set.segmented || (!set.preview && a.scope == Screen.DAY && a.hour >= 0 &&
+            set.from > 0 && set.to - set.from <= 3600L)
         ) {
             val day = Screen.day(set.from)
             ActivityRows.SetOfRows(set.source, Screen.start(day), Screen.start(day + 1),
-                set.filter, false)
+                set.filter, false).checkedDay(a)
         } else set
         val db = a.s.db
         val columns = if (set.ledger) db.rawQuery("PRAGMA table_info(ledger)", null).use { c ->
@@ -52,8 +54,8 @@ internal class SessionUsage @JvmOverloads constructor(
         // The ranking already selected the window-specific aggregate. Raw intervals
         // must use that same window, including on a pre-short_pp database.
         shareColumn = set.shareColumn?.takeIf { it in columns } ?: "NULL"
-        share = shareColumn != "NULL" && (row.partialShare || SessionSheet.validShare(row.pp, row.origins, row.origin)) &&
-            (set.shortWindow || ActivityRows.available(a, period))
+        share = shareColumn != "NULL" && (row.partialShare || validTotal(row)) &&
+            (set.shortWindow || set.sameSegments(period) && ActivityRows.available(a, period))
         initial = rankingMetric ?: when {
             set.events -> ActivityRows.EVENTS
             !set.shortWindow && a.metric >= 0 -> a.metric
@@ -114,12 +116,17 @@ internal class SessionUsage @JvmOverloads constructor(
         }
     }
 
+    // Only a checked daily aggregate may span more than one limit. Individual
+    // intervals still go through validShare, including in the breakdown.
+    private fun validTotal(row: ActivityRows.Row) =
+        row.pp in 0.0..set.ceiling.toDouble() && row.origins == 1 && row.origin == "assinatura"
+
     fun value(row: ActivityRows.Row, metric: Int): Double {
         if (metric == ActivityRows.API_COST) return row.usd
         if (metric == ActivityRows.WEEKLY) {
             if (!share) return Double.NaN
             if (total.partialShare) return row.subtotal
-            return if (SessionSheet.validShare(row.pp, row.origins, row.origin)) row.pp else Double.NaN
+            return if (validTotal(row)) row.pp else Double.NaN
         }
         val field = if (metric == ActivityRows.EVENTS) 0 else metric
         return if (row.known[field] == 0L) Double.NaN else row.values[field].toDouble()
@@ -140,9 +147,44 @@ internal class SessionUsage @JvmOverloads constructor(
 
     fun participant(key: String?): String = if (actors.isEmpty()) "" else byActor[key]?.title.orEmpty()
 
-    fun intervals(db: SQLiteDatabase, offset: Int, part: Part?, byPerson: Boolean): Cursor {
+    val weeklyDetail get() = shareColumn == "pp" && set.filter == 0 && cutoff > 0 &&
+        set.from > 0 && set.to != Long.MAX_VALUE && !total.pp.isFinite()
+
+    fun hasIntervalShare(c: Cursor) = share && !c.isNull(7) &&
+        set.supports(c.getLong(4), c.getLong(5)) &&
+        (!weeklyDetail || c.getLong(5) <= cutoff && c.getType(7) in Cursor.FIELD_TYPE_INTEGER..Cursor.FIELD_TYPE_FLOAT) &&
+        SessionSheet.validShare(c.getDouble(7), 1, c.getString(8))
+
+    // Describe what the meter actually shows around this interval. A missing
+    // share alone, a long silence or a correction does not prove a renewal.
+    fun missingWeekly(c: Cursor): String {
+        when (c.getString(8)) {
+            "outro provedor" -> return "Outro provedor"
+            "assinatura" -> Unit
+            else -> return "Origem não confirmada"
+        }
+        val first = c.getLong(4)
+        val last = c.getLong(5)
+        if (last > cutoff) return if (c.isNull(7)) "Aguarda leitura" else "Após a última leitura"
+        if (!c.isNull(7)) return "Estimativa indisponível"
+        if (meter.used.lowerKey(first) == null) return "Sem leitura anterior"
+        // A ledger event at the exact sample second closes the preceding block.
+        val end = minOf(cutoff, meter.used.ceilingKey(last) ?: last)
+        for (after in meter.breaks.subSet(first, true, end, true)) {
+            val before = meter.used.lowerKey(after) ?: continue
+            if (after - before > Pace.MAX_GAP) return "Lacuna nas leituras"
+            if (ActivityRows.renewal(meter, before, after)) return "Sem estimativa · renovação"
+        }
+        return "Sem estimativa semanal"
+    }
+
+    @JvmOverloads fun intervals(db: SQLiteDatabase, offset: Int, part: Part?, byPerson: Boolean, gapsOnly: Boolean = false): Cursor {
         var match = scope
         var bind = args
+        if (gapsOnly) {
+            require(weeklyDetail)
+            match += " AND ${set.weeklyGap(cutoff)}"
+        }
         if (part != null) {
             if (byPerson && part.actor == null) {
                 match += " AND actor IS NULL"

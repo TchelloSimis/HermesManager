@@ -13,7 +13,7 @@ if __name__!='__main__' or sys.argv[1:]!=['collect']:
 HOME=Path.home()
 ROOT=HOME/'.local/state/hermes-pace'
 LOG=HOME/'Desktop/Codex Auto Reset.log'
-BRIDGE_VERSION='1.5.7'
+BRIDGE_VERSION='1.5.10'
 UNIT='hermes-gateway.service'
 lock=threading.RLock()
 
@@ -284,29 +284,35 @@ def freeze(c,meta,rows):
     info['pace2']['provider']='codex'
     progress=[]; status=[]
     weekly=calibration.shares(c,meta['epoch'],meta['collected'],progress,status) if sizes[0] else {}
-    confirmed=set()
+    confirmed=set(); refined={}
     if sizes[0]:
         import pooled
-        alternative=bool(weekly or c.execute('select 1 from ledger where pp is not null limit 1').fetchone())
-        replay=pooled.project(c,meta['epoch'],meta['collected'],alternative=alternative)
+        alternative=pooled.Alternative(c,weekly)
+        replay=pooled.project(c,meta['epoch'],meta['collected'],alternative=alternative,refined=refined)
         if replay is not None and (replay[0] or not weekly):
             weekly,confirmed,report=replay
-            progress.clear(); status[:]=[report] if report else []
-            if report and not pooled.android_evidence(c,samples,weekly,confirmed,report):
-                # A v1.5 client can only verify training counts within the
-                # present cycle. Do not mislabel historical support as local.
-                status.clear()
+            if not alternative.current:
+                progress.clear(); status[:]=[report] if report else []
+                if report and not pooled.android_evidence(c,samples,weekly,confirmed,report):
+                    # A v1.5 client can only verify training counts within the
+                    # present cycle. Do not mislabel historical support as local.
+                    status.clear()
     from itertools import chain
     streams=[(key,iter(samples) if key=='samples' else chain(c.execute(sql),fallback.get(key,()))) for key,sql in queries.items()]
     from itertools import islice
     pages={}; size=0
     def emit(pos,end,body):
         nonlocal size
-        # Prefer validated route estimates for a whole image. Never add them to
-        # legacy hour-based estimates, or expose rowid on the wire.
+        # One selected map per cycle. Never add legacy estimates to it or
+        # expose rowid on the wire.
         ledger=[]
         for row in body['ledger']:
             if row[-1] in confirmed:row=(*row[:6],'assinatura',*row[7:])
+            if row[-1] in refined:
+                first=refined[row[-1]]
+                bucket,span=telemetry.period(first,row[15])
+                if bucket and bucket<=meta['epoch']:bucket,span=0,'unknown'
+                row=(bucket,span,*row[2:14],first,*row[15:])
             value=weekly.get(row[-1]) if weekly else row[16]
             ledger.append((*row[:16],value if row[6]=='assinatura' else None,*row[17:-1]))
         page=dict(info,offset=pos,more=end<total,next=f'ledger-{image}-{end}' if end<total else '',

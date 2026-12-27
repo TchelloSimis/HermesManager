@@ -73,7 +73,6 @@ internal class SessionSheet private constructor(
         heading()
         gap(body, 10)
         body.addView(summary, MATCH_PARENT, WRAP_CONTENT)
-        body.addView(choices, MATCH_PARENT, WRAP_CONTENT)
         choices.visibility = GONE
         hero()
         gap(body, 10)
@@ -220,9 +219,12 @@ internal class SessionSheet private constructor(
                 }
             }
         }
-        val coverage = if (SessionUsage.partial(row, metric)) {
-            "${ActivityRows.count(row.known[field])} de ${ActivityRows.count(row.n)} intervalos"
-        } else ""
+        val coverage = when {
+            metric == ActivityRows.WEEKLY && usage.weeklyDetail -> row.weeklyCoverage()
+            SessionUsage.partial(row, metric) ->
+                "${ActivityRows.count(row.known[field])} de ${ActivityRows.count(row.n)} intervalos"
+            else -> ""
+        }
         if (coverage.isNotEmpty()) text(button, coverage, 14, a.fg)
         if (!set.events) metricOptions()
         if (choices.childCount > 0) {
@@ -244,6 +246,15 @@ internal class SessionSheet private constructor(
         }
         button.setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(12))
         summary.addView(button, MATCH_PARENT, WRAP_CONTENT)
+        summary.addView(choices, MATCH_PARENT, WRAP_CONTENT)
+        if (metric == ActivityRows.WEEKLY && usage.weeklyDetail && row.weeklyGaps > 0) {
+            val count = if (row.weeklyGaps == 1L) "1 intervalo" else "${ActivityRows.count(row.weeklyGaps)} intervalos"
+            val items = a.box(false)
+            items.tag = "session-gap-items"
+            disclosure(summary, items, "session-gaps", "Ver $count sem estimativa", "Ocultar intervalos") {
+                intervals(it, 0, null, gapsOnly = true)
+            }
+        }
     }
 
     private fun metricOptions() {
@@ -390,6 +401,9 @@ internal class SessionSheet private constructor(
     private fun breakdown(target: LinearLayout, part: Part) {
         val r = part.row
         text(target, ActivityRows.range(a, set, r.first, r.last), 14, a.muted)
+        if (metric == ActivityRows.WEEKLY && usage.weeklyDetail && r.n < row.n) {
+            r.weeklyCoverage().takeIf { it.isNotEmpty() }?.let { text(target, it, 14, a.muted) }
+        }
         val inline = if (actors) PAGE else 0
         if (part.breakdown.size > inline) {
             text(target, if (actors) "Outros modelos" else "Participantes", 14, a.muted)
@@ -457,9 +471,9 @@ internal class SessionSheet private constructor(
         }
     }
 
-    private fun intervals(target: LinearLayout, offset: Int, part: Part?) {
-        val size = part?.row?.n ?: row.n
-        usage.intervals(a.s.db, offset, part, actors).use { c ->
+    private fun intervals(target: LinearLayout, offset: Int, part: Part?, gapsOnly: Boolean = false) {
+        val size = if (gapsOnly) row.weeklyGaps else part?.row?.n ?: row.n
+        usage.intervals(a.s.db, offset, part, actors, gapsOnly).use { c ->
             while (c.moveToNext()) {
                 val model = c.getString(3).orEmpty()
                 val who = if (usage.named) usage.participant(c.getString(6)) else {
@@ -471,7 +485,7 @@ internal class SessionSheet private constructor(
                     who.isEmpty() -> model
                     else -> "$who · $model"
                 }
-                if (row.n == 1L) {
+                if (row.n == 1L && !gapsOnly) {
                     text(target, context + (if (set.events) "" else " · ${c.getString(9)}"), 15, a.muted)
                 } else interval(target, c, context)
             }
@@ -480,14 +494,14 @@ internal class SessionSheet private constructor(
             val more = ActivityRows.link(a, "Mais intervalos") {}
             more.setOnClickListener { v ->
                 target.removeView(v)
-                intervals(target, offset + ActivityRows.PER_PAGE, part)
+                intervals(target, offset + ActivityRows.PER_PAGE, part, gapsOnly)
             }
             target.addView(more, MATCH_PARENT, WRAP_CONTENT)
         }
     }
 
     private fun interval(target: LinearLayout, c: Cursor, context: String) {
-        val hasShare = usage.share && !c.isNull(7) && validShare(c.getDouble(7), 1, c.getString(8))
+        val hasShare = usage.hasIntervalShare(c)
         val info = buildString {
             if (set.events) {
                 append(ActivityRows.METRICS[ActivityRows.EVENTS]).append(": ").append(ActivityRows.count(c.getLong(8)))
@@ -511,7 +525,12 @@ internal class SessionSheet private constructor(
         val item = a.box(false)
         val period = ActivityRows.range(a, set, c.getLong(4), c.getLong(5))
         text(item, "$period   ›\n$context", 14, a.fg)
-        text(item, if (metric == ActivityRows.API_COST) amount else "$amount · ${unit(metric).lowercase(Main.PT)}", 14, a.muted)
+        val caption = when {
+            metric == ActivityRows.WEEKLY && usage.weeklyDetail && !hasShare -> usage.missingWeekly(c)
+            metric == ActivityRows.API_COST -> amount
+            else -> "$amount · ${unit(metric).lowercase(Main.PT)}"
+        }
+        text(item, caption, 14, a.muted)
         val full = text(item, info, 14, a.fg)
         full.visibility = GONE
         item.stateDescription = "Recolhido"

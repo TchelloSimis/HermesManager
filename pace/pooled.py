@@ -6,7 +6,8 @@ without a session, e.g. compression: that mass stays outside the ranking.
 """
 import json
 import math
-from collections import deque
+from bisect import bisect_right
+from collections import defaultdict, deque
 
 import weighted
 import groupfit
@@ -93,7 +94,50 @@ def flat_outage(prev,cur,marks,segment):
             and segment.provisional() is not None and not segment.recovered_gap)
 
 
-def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
+class Alternative:
+    """Choose whole cycles; never mix fallback shares into a primary budget."""
+    def __init__(self,c,weekly):
+        self.weekly = weekly
+        self.present = bool(weekly or c.execute('select 1 from ledger where pp is not null limit 1').fetchone())
+        self.current = False
+
+    def __bool__(self):
+        return self.present
+
+    def select(self,c,windows,primary,results,confirmed,audit,refined):
+        # Only adjacent zero renewals separate budgets. Keep the original
+        # choice if we cannot locate and fund the alternative independently.
+        resets = [start[0] for start,end in windows[1:]]
+        def cycle(t):return bisect_right(resets,t)
+        chosen = {}; costs = {}; bounds = {}
+        for k,first,last,pp in c.execute('select rowid,first_at,last_at,pp from ledger'):
+            value = self.weekly.get(k) if self.weekly else pp
+            n = cycle(last)
+            if value is not None and n not in primary:
+                start,end = windows[n]
+                if (not start[0]<first<=last<=end[0] or start[2]!=end[2]
+                        or not groupfit._valid(start,604800) or not groupfit._valid(end,604800)
+                        or type(value) not in (int,float) or not 0<=value<=100):return bool(primary)
+                costs[n] = costs.get(n,0.) + value
+                if costs[n]>end[1]-start[1]+1e-8:return bool(primary)
+                chosen[k] = value
+            if k in results or k in confirmed:
+                bounds[k] = cycle(refined.get(k,first) if refined else first),n
+        if not chosen:return bool(primary)
+        self.current = len(resets) in costs
+        keep = {k for k,(a,b) in bounds.items() if a==b and a not in costs}
+        for k in results.keys()-keep:del results[k]
+        confirmed.intersection_update(keep)
+        if refined is not None:
+            for k in refined.keys()-keep:del refined[k]
+        if audit is not None:
+            audit[:] = [row for row in audit if cycle(row['start']) not in costs]
+        if not results:return False
+        results.update(chosen)  # disjoint cycles; never override a row
+        return True
+
+
+def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None,refined=None):
     # Only the paired default route has the corresponding observer. No
     # dependency on another profile or the wall clock during serialization.
     row=c.execute("select v from pace_meta where k='codex_routes'").fetchone()
@@ -105,7 +149,7 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
     low=max(epoch+1,stamp-90*86400)
     meters=iter(telemetry.weekly(c,low,stamp)); prev=next(meters,None)
     if prev is None:return None
-    confirmed=set(); results={}; report=None
+    confirmed=set(); results={}; report=None; credits=[]; protected=defaultdict(set)
     events=iter(_receipts(c,prev[0],stamp)); event=next(events,None)
     jobs=iter(_entries(c,prev[0],stamp,proof,confirmed)); job=next(jobs,None)
     history=deque(maxlen=12)
@@ -116,9 +160,12 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
         return Experiment(point,history,diagnostic)
     trial=begin(prev)
     segment=weighted.Segment(prev[0])
+    runs=[]
+    renewal_ticks=deque(maxlen=24)
+    run=weighted.MeterRun(prev[0])
     extra=[]
     spans=[]
-    supplemental=0
+    primary=set(); windows=[]; start=prev
     anchor=prev[1]
     capped=None
     marks=set()
@@ -128,22 +175,25 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
         marks.update(int(k[5:]) for k,v in c.execute("select k,v from counters where k glob 'mark:*'") if int(v.split(':')[0])<=stamp)
     keys=[]
     def settle(used):
-        nonlocal supplemental
         # The primary may hold a batch and release it several blocks later.
         # Wait for it before filling holes. Bound *both* methods jointly.
         if not keys or type(used) not in (float,int) or type(anchor) not in (float,int):
-            spans.clear(); keys.clear()
+            spans.clear(); keys.clear(); runs.clear()
             return None
+        if any(k in results for k in keys):primary.add(len(windows))
         available=used-anchor-math.fsum(results[k] for k in keys if k in results)
         for span in [*spans,segment]:
-            before=len(results)
-            status=span.publish(results,available,audit=audit)
-            if len(results)>before:
-                supplemental+=len(results)-before
+            status=span.publish(results,available,audit=audit,credits=credits,protected=protected)
             available=used-anchor-math.fsum(results[k] for k in keys if k in results)
-        spans.clear(); keys.clear()
+        # Give the established estimators first refusal. A meter run may
+        # only add missing rows, within its own and the shared ceiling.
+        for window in runs:
+            added = window.publish(results,available,audit,credits,protected)
+            if added:
+                available=used-anchor-math.fsum(results[k] for k in keys if k in results)
+        spans.clear(); keys.clear(); runs.clear()
         return status
-    def finish_block(point,partial=False):
+    def finish_block(point,partial=False,quiet=None):
         nonlocal segment
         eligible=trial.calls>=2 and sum(job[0]>trial.left for job in extra)>=2
         # Score only predictions available before this complete block. Keep
@@ -151,12 +201,13 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
         y=point[1]-trial.base
         compare=eligible and not partial and segment.training and trial.ready and trial.model
         if (trial.bad or (extra and not trial.calls) or
-                not segment.close(y,eligible,partial)):
+                not segment.close(y,eligible,partial,quiet=quiet)):
             # Do not let a faulty block invalidate a qualified earlier prefix.
             # Never backfill through a receipt loss, duplicate or outlier.
             spans.append(segment)
             segment=weighted.Segment(point[0],segment.seed())
         else:
+            segment.end=point[0]
             if compare:
                 segment.compare(trial.model,dot(trial.x,trial.model),y,[item[2] for item in extra])
             for item in extra:segment.add(item[:6], item[6])
@@ -166,6 +217,7 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
         valid=(groupfit._valid(prev,604800) and groupfit._valid(cur,604800) and
                prev[2]==reset and prev[1]<=used and (0<right-prev[0]<=900 or outage))
         tick_weight=0.
+        tick_events=[]; tick_jobs=[]; clean=valid and not outage
         while event and event[0]<=right:
             end,kind,receipt,model,inp,out,hit,wr,reason,total,lost,available,sid,aux,profile=event
             event=next(events,None)
@@ -174,12 +226,14 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
             if (not x or kind not in ('post_api_request','post_auxiliary_call') or not receipt
                     or receipt in seen or lost!=0 or total!=sum(x) or type(available) is not int
                     or available>stamp or not (-1<=available-end<=900 or (outage and 900<available-end and available<=right))):
-                trial.bad=True; continue
+                clean=False; trial.bad=True; continue
             seen.add(receipt)
             trial.accumulate(x)
             if segment.renewed and segment.seed_fit:
                 tick_weight+=weighted.weights(model,x)[segment.seed_fit[0]]
-            segment.observe(model,x,end,receipt,(profile,sid,kind,aux))
+            item=(model,x,end,receipt,(profile,sid,kind,aux))
+            tick_events.append(item)
+            segment.observe(*item)
         if outage and not trial.bad:
             segment.recovered_gap=True
             segment.lower=segment.upper=segment.predicted-segment.moved
@@ -190,8 +244,28 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
             if valid:
                 trial.add(job[:4])
                 keys.append(job[2])
+                tick_jobs.append(job)
                 if not trial.bad:extra.append(job)
             job=next(jobs,None)
+        # Keep the independent cold fit on raw clean evidence, not on the
+        # one-tick predictor's success. A real data break clears both paths.
+        if clean and tick_events:
+            weight=math.fsum(weighted.weights(m,x)[1] for m,x,*_ in tick_events)
+            renewal_ticks.append((weight,used-prev[1]))
+        if not clean or not run.accept(right,used-prev[1],tick_events,tick_jobs):
+            if run.prefix:runs.append(run)
+            # Provider-wide renewals have no local CONSUMED_VERIFIED mark.
+            # Only an adjacent, new zero cycle can borrow a qualified rate.
+            # Never carry receipts, budget, validation or a provisional seed.
+            fresh_cycle=(groupfit._valid(prev,604800) and groupfit._valid(cur,604800)
+                         and reset>prev[2]+1 and used==0 and prev[1]>0
+                         and 0<right-prev[0]<=900)
+            seed=None
+            if fresh_cycle:
+                seed=run.seed or weighted.renewal_rate(renewal_ticks)
+            if not clean or not tick_events:
+                renewal_ticks.clear()
+            run=weighted.MeterRun(right,seed)
         if not valid:
             if cur[1]<prev[1] and reset==prev[2]:history.clear()
             # The final valid fragment before a reset must not disappear as
@@ -203,6 +277,8 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
                 finish_block(prev,partial=True)
                 if not trial.outage:results.update(trial.evaluate(prev,partial=True))
             settle(prev[1])
+            if fresh_cycle:
+                windows.append((start,prev)); start=cur
             renewal=(reset!=prev[2] and 0<right-prev[0]<=900 and
                      groupfit._valid(prev,604800) and groupfit._valid(cur,604800) and
                      (right>=prev[2] or (prev[1]>0 and used==0)))
@@ -219,9 +295,11 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
             extra.clear()
             trial=begin(cur)
         elif right-trial.left>=7200:
-            # The gap contributes no validation or training. Restart the
-            # primary at a real endpoint; the supplemental slope stays frozen.
-            finish_block(cur,partial=segment.recovered_gap)
+            # Only the block containing the gap is partial. The segment's
+            # recovered_gap flag is a lifetime guard against a second gap,
+            # not a reason to discard every later clean block.
+            idle = not trial.outage and not tick_events and not tick_jobs and used == prev[1]
+            finish_block(cur,partial=trial.outage,quiet=prev[0] if idle else None)
             extra.clear()
             if trial.outage:trial=begin(cur)
             else:results.update(trial.finish(cur))
@@ -229,13 +307,27 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None):
     if prev[0]>trial.left and groupfit._valid(prev,604800):
         finish_block(prev,partial=True)
         if not trial.outage:results.update(trial.evaluate(prev,partial=True))
+    # Route proof is valid through collection, while shares stop at the
+    # meter. Drain without pricing so the first pending row is not the only
+    # one whose origin is checked by next(jobs) lookahead.
+    deque(jobs, maxlen=0)
+    if run.prefix:runs.append(run)
     recovered=settle(prev[1])
     if groupfit._valid(prev,604800) and prev[2]>stamp:
         report=recovered or trial.report()
     # Do not replace a previously selected calibration or on-disk primary
     # with a supplemental-only map. Different estimators have distinct gates.
-    if supplemental and supplemental==len(results) and alternative:return None
+    scoped = bool(windows and isinstance(alternative,Alternative) and alternative)
+    if results and not primary and alternative and not scoped:return None
     if not results and not (report and report[2] and confirmed):return None
+    if credits:
+        import recovery
+        recovery.restore(c,low,stamp,proof,results,credits,marks,audit,refined,protected)
+    if results and scoped:
+        windows.append((start,prev))
+        if not alternative.select(c,windows,primary,results,confirmed,audit,refined):
+            if refined is not None:refined.clear()
+            return None
     return results,confirmed,report
 
 

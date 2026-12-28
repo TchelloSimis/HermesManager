@@ -39,6 +39,7 @@ open class Pace {
     internal enum class Cause { START, GAP, LATE, END, EXPIRED, RENEWAL, DEADLINE, RESTART, CORRECTION }
     internal data class Interruption(val cause: Cause, val from: Long, val to: Long)
     private val interruptions = TreeMap<Long, Interruption>()
+    private val renewals = TreeMap<Long, Interruption>()
     private val calendarOnly = TreeMap<Long, Double>()
     private val heldHours = HashSet<Long>()
     @JvmField val breaks: NavigableSet<Long> = TreeSet()
@@ -103,6 +104,15 @@ open class Pace {
             calendarOnly[at] = u - previousUsed
             return
         }
+        // An observed zero can roll until first use fixes the weekly deadline.
+        // Require a witnessed reset or rolling pair; an isolated zero isn't proof.
+        val rolling = valid && elapsed <= 450 && previousUsed == 0.0 && renewal > reset &&
+            reset - t in WEEK - 1..WEEK && renewal - at in WEEK - elapsed..WEEK
+        if (rolling && u > 0 && t !in interruptions &&
+            used.lowerKey(t)?.let { t - it <= 450 && deadline(it) != reset } == true) {
+            calendarOnly[at] = u
+            return
+        }
         val cause = when {
             elapsed > MAX_GAP -> Cause.GAP
             !valid -> Cause.EXPIRED
@@ -112,19 +122,26 @@ open class Pace {
             previousUsed == 100.0 && u == 0.0 && renewal != reset && elapsed <= 450 -> null
             // Before the first use the entire week can roll forward with
             // each zero reading, then settle within the last polling step.
-            previousUsed == 0.0 && u == 0.0 && elapsed <= 450 && renewal > reset &&
-                reset - t in WEEK - 1..WEEK && renewal - at in WEEK - elapsed..WEEK -> null
-            renewal != reset -> if (reset <= at || u == 0.0 && previousUsed > 0) Cause.RENEWAL else Cause.DEADLINE
+            rolling && u == 0.0 -> null
+            // A new weekly window can already show usage at its first poll.
+            // That reading is a baseline, never a delta from an assumed zero.
+            renewal != reset && (reset <= at || u == 0.0 && previousUsed > 0 ||
+                renewal > reset && previousUsed - u > 5 && renewal - at in WEEK - elapsed..WEEK) -> Cause.RENEWAL
+            renewal != reset -> Cause.DEADLINE
             u == 0.0 && previousUsed > 0 -> Cause.RESTART
             else -> Cause.CORRECTION
         }
         if (cause == null) heldHours.add((at - 1) / HOUR)
+        else if (cause == Cause.RENEWAL && elapsed <= 450) renewals[at] = Interruption(cause, t, at)
         else interruptions[at] = Interruption(cause, t, at)
     }
 
     internal fun calendarHeld(h: Long) = h in heldHours
 
     // A cut ending exactly at the start belongs to the preceding hour.
+    internal fun renewal(from: Long, until: Long, now: Long): Interruption? =
+        renewals.higherEntry(from)?.value?.takeIf { it.from < until && it.to <= now }
+
     internal fun interruption(from: Long, until: Long, now: Long): Interruption? =
         interruptions.higherEntry(from)?.value?.takeIf { it.from < until && it.to <= now }
 

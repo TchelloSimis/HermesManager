@@ -398,6 +398,8 @@ object Screen {
         private val cutoff = minOf(end, now)
         private val latest = if (p.t <= now) p.t else p.used.floorKey(now) ?: 0L
         internal val issue: Pace.Interruption?
+        internal val renewal = p.renewal(first, cutoff, now)
+        private var renewedHours = 0
         internal val ongoing get() = (count > 0 || plateau != null) && now < end && issue == null
         internal val plateau: String?
 
@@ -416,7 +418,8 @@ object Screen {
                     closed++
                     // A plateau can cover an hour without a measurable delta.
                     val covered = initial <= at && latest >= close && p.interruption(at, close, now) == null
-                    if (covered && (x.isFinite() || p.calendarHeld(at / Pace.HOUR))) complete++
+                    if (covered && p.renewal(at, close, now) != null) renewedHours++
+                    else if (covered && (x.isFinite() || p.calendarHeld(at / Pace.HOUR))) complete++
                     else if (x.isFinite()) partial++
                     else if (covered && cut == null) cut = Pace.Interruption(Pace.Cause.GAP, at, close)
                 }
@@ -444,7 +447,15 @@ object Screen {
             else -> null
         }
 
-        internal fun note(cut: Pace.Interruption? = issue, last: Long = latest, time: (Long) -> String): String? {
+        internal fun note(time: (Long) -> String): String? {
+            val reset = renewal ?: return note(issue, latest, time)
+            val from = time(maxOf(first, reset.from))
+            val to = if (reset.to >= end) "24:00" else time(reset.to)
+            val warning = "Renovação sem fechamento · $from–$to" + if (count > 0) " · mínimo medido" else ""
+            return listOfNotNull(note(issue, latest, time), warning).joinToString("\n")
+        }
+
+        internal fun note(cut: Pace.Interruption?, last: Long, time: (Long) -> String): String? {
             if (cut == null) return if (now < end) "Em andamento · até ${time(last)}" else null
             val from = time(maxOf(first, cut.from))
             val to = if (cut.to >= end) "24:00" else time(cut.to)
@@ -463,7 +474,8 @@ object Screen {
         }
 
         fun coverage(): String {
-            val result = "$complete de $closed h completas"
+            val result = "$complete de $closed h completas" +
+                if (renewedHours > 0) " · $renewedHours h com renovação" else ""
             return when (partial) {
                 0 -> result
                 1 -> "$result · 1 parcial"
@@ -475,6 +487,7 @@ object Screen {
             plateau != null -> plateau
             count == 0 -> "Sem leitura"
             issue != null -> "${a.percent(total)} parcial"
+            renewal != null -> "Mínimo medido: ${a.percent(total)} · renovação"
             ongoing -> "${a.percent(total)} · em andamento"
             else -> a.percent(total)
         }
@@ -539,6 +552,7 @@ object Screen {
         val samples = a.p.used.subMap(from, true, minOf(until, stats.now + 1).coerceAtLeast(from), false)
         val single = if (samples.size == 1) samples.firstEntry() else null
         val sum = when {
+            stats.count > 0 && stats.renewal != null -> "Mínimo medido: ${a.number(stats.total)}% do plano"
             stats.count > 0 -> "${a.number(stats.total)}% do plano"
             samples.isEmpty() -> "Sem leitura do plano"
             single != null -> "Saldo · ${a.number(100 - single.value)}%"

@@ -279,6 +279,66 @@ class Replay(unittest.TestCase):
                 if cause=='expired_seed':c.execute('delete from samples where t=?',(edge-30,))
                 self.assertFalse(any(r[16] for r in self.image()[1] if r[14]>cut))
 
+    def test_quiet_posting_is_reserved_not_a_permanent_stop(self):
+        import plan_audit
+        edge=self.renewed_dense(12)-30; c=self.c
+        # Six active ticks, then the meter advances by itself twice. Both
+        # later batches need their own movement; neither may spend the step.
+        for i in range(1,13):
+            t=edge+i*300
+            for table,col in [('signal_attempt','ended'),('ledger','last_at')]:
+                c.execute('update '+table+' set inp=inp/5,outp=outp/5,rd=rd/5 where '+col+' between ? and ?',(t-299,t))
+            c.execute('update samples set u=? where t=?',([0,1,1,1,1,2,3,4,4,5,6,6][i-1],t))
+        c.execute('update signal_attempt set total=inp+outp+rd')
+        for t,u in [(edge+1800,3),(edge+2700,5)]:
+            c.execute('insert into samples values(?,?,?)',(t+50,u,edge+30+604800))
+        status,rows=self.image()
+        self.assertTrue(all(row[16] for row in rows[24:]))
+        for group in [rows[36:42],rows[42:]]:
+            self.assertLessEqual(sum(row[16] for row in group),1+1e-8)
+        self.assertFalse(status and status[-1])
+        report=plan_audit.report(c,self.start-1,self.last)
+        self.assertGreaterEqual(report['difference'],2-1e-8)
+        self.assertEqual([s['observed'] for s in report['segments'] if s.get('method')=='meter-resume'],[1,1])
+        for sql,args in [
+            ('update signal_attempt set lost=1 where ended=?',(edge+1900,)),
+            ('update samples set u=3 where t>? and t<=?',(edge+1850,edge+2700)),
+            ("insert into signal_monitor(t,kind,available_at) values(?,'CONSUMED_VERIFIED',?)",(edge+1860,self.last)),
+            ('update samples set r=r+180 where t>?',(edge+1850,)),
+            ('delete from samples where t>? and t<?',(edge+1850,edge+2700)),
+        ]:
+            with self.subTest(change=sql):
+                c.execute('savepoint fault');c.execute(sql,args)
+                try:
+                    altered=self.image()[1]
+                    self.assertEqual(altered[:36],rows[:36]);self.assertFalse(any(r[16] for r in altered[36:42]))
+                finally:c.execute('rollback to fault');c.execute('release fault')
+
+    def test_sparse_resume_checks_disjoint_future_batches(self):
+        import plan_audit
+        self.cycles=6;self.setUp();self.dense(3);c=self.c
+        edge=self.start+3600; reset=edge+30+604800
+        c.execute('insert into samples values(?,0,?)',(edge+30,reset))
+        c.execute('update samples set r=?,u=u-18 where t>?',(reset,edge+30))
+        anchor=edge+1800
+        c.execute('insert into samples values(?,10,?)',(anchor+50,reset))
+        # Frozen forecasts .36, .36, .90; readings 0, 1, 1. Independent
+        # six-tick checks beat both zero and the previous mean, even though
+        # no single phase explains both integer steps.
+        for i in range(18):
+            t=anchor+(i+1)*300;factor=(.06 if i<12 else .15)/(1+i%2)
+            c.execute('update samples set u=? where t=?',(10+int(i>=7)+int(i>=12),t))
+            for table,col in [('signal_attempt','ended'),('ledger','last_at')]:
+                c.execute('update '+table+' set inp=round(inp*?),outp=round(outp*?),rd=round(rd*?) '
+                          'where '+col+' between ? and ?',(factor,factor,factor,t-299,t))
+        c.execute('update signal_attempt set total=inp+outp+rd')
+        before=self.image()[1];self.assertTrue(all(r[16] for r in before))
+        self.assertLessEqual(sum(r[16] for r in before[36:]),2)
+        audit=plan_audit.report(c,self.start-1,self.last)['segments'][-1]
+        self.assertEqual((audit['method'],audit['checks'],audit['provisional']),('meter-batches',3,True))
+        c.execute('delete from samples where t=?',(t,))
+        self.assertTrue(all(r[16] is None for r in self.image()[1][60:]))
+
     def test_sparse_integer_steps_after_dense_run_remain_priced(self):
         import plan_audit
         self.cycles=6;self.setUp();self.dense(3);c=self.c
@@ -503,7 +563,9 @@ class Replay(unittest.TestCase):
         self.assertEqual(rows[-4:],smaller[-4:])
         self.assertLessEqual(sum(r[16] or 0 for r in smaller),17.000001)
 
-    def test_pre_cut_aux_single_delta_needs_current_route_and_receipt(self):
+    def prior_aux(self,review=False):
+        if review:
+            self.d.execute("update session_model_usage set task='background_review' where session_id='session11' and task!=''")
         self.d.execute("update session_model_usage set first_seen=?,api_call_count=2,input_tokens=input_tokens+17 where session_id='session11' and task!=''",(self.start-10,))
         # Take a real pre-existing baseline, not an invented ledger entry.
         x=sqlite3.connect(':memory:'); self.addCleanup(x.close)
@@ -515,7 +577,26 @@ class Replay(unittest.TestCase):
         telemetry.capture_v2(self.c,x,'default',b'fixture',self.start,self.start-1)
         self.c.execute("update signal_attempt set sid='tag'||cast((ended-?)/7200 as int),profile='default-tag'",(self.start,))
         self.c.execute("update signal_attempt set aux='prompt_suggestion' where kind='post_auxiliary_call'")
+        if review:
+            self.c.execute("update signal_attempt set kind='post_api_request',aux=null where sid='tag11' and kind='post_auxiliary_call'")
         self.capture(); self.capture()
+
+    def test_pre_cut_review_requires_distinct_same_owner_api_receipt(self):
+        self.prior_aux(True)
+        self.assertTrue(self.image()[1][-1][16])
+        end=self.start+11*7200+301
+        for sql in ["update signal_attempt set sid='unrelated' where ended=?",
+                    "update signal_attempt set aux='vision' where ended=?",
+                    "update signal_attempt set receipt='same' where ended<=?",
+                    "update ledger set last_at=? where last_at=(select max(last_at) from ledger where task='principal')"]:
+            with self.subTest(change=sql):
+                self.c.execute('savepoint conflict');self.c.execute(sql,(end,))
+                try:
+                    self.capture();self.assertIsNone(self.image()[1][-1][16])
+                finally:self.c.execute('rollback to conflict');self.c.execute('release conflict')
+
+    def test_pre_cut_aux_single_delta_needs_current_route_and_receipt(self):
+        self.prior_aux()
         self.assertTrue(self.image()[1][-1][16])
         self.c.execute("update signal_attempt set sid='tag11' where sid='tag10' and kind='post_api_request'")
         self.capture(); self.assertIsNone(self.image()[1][-1][16])

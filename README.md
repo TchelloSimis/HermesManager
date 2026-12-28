@@ -1,6 +1,6 @@
 # Hermes Manager
 
-**Pontes:** [padrão 1.4.1](bridge/) para instalação do Manager e [Pace 1.5.10](pace/) para integração com o log local do Auto Reset. São variantes distintas, com testes e armazenamento separados.
+**Pontes:** [padrão 1.4.1](bridge/) para instalação do Manager e [Pace 1.5.11](pace/) para integração com o log local do Auto Reset. São variantes distintas, com testes e armazenamento separados.
 
 Acompanhe no Android quanto resta do seu plano e quais conversas e rotinas do [Hermes Agent](https://hermes-agent.nousresearch.com/docs/) mais consomem. Compare o uso por modelo, por subagente ou pelo custo equivalente de API em dólares.
 
@@ -14,7 +14,7 @@ Em **Plano**, acompanhe o saldo semanal. A janela de 5 horas aparece quando o pr
 
 Toque na previsão semanal para ver quanto deve restar no horário indicado. A barra mostra o saldo da última leitura e marca o ideal para aquela hora. Em **Detalhes**, consulte a amostra, o erro médio por prazo e a última comparação entre previsão e leitura, quando disponíveis.
 
-A aba **Atividade** reúne todas as origens. No [calendário](docs/RELEASE.md), o tom mais intenso marca o maior consumo diário das 13 semanas exibidas. A legenda mostra esse valor. Dias parciais têm contorno pontilhado. Sem leituras do plano, as cores comparam a quantidade de intervalos de atividade por dia.
+A aba **Atividade** reúne todas as origens. No [calendário](docs/RELEASE.md), o tom mais intenso marca o maior consumo diário das 13 semanas exibidas. A legenda mostra esse valor. Dias parciais têm contorno pontilhado. Uma renovação entre leituras regulares tem indicação própria. Se faltar a leitura de fechamento do ciclo anterior, o valor do dia indica o mínimo observado. Sem leituras do plano, as cores comparam a quantidade de intervalos de atividade por dia.
 
 Escolha um dia e toque na barra de uma hora para investigar um pico. Abra uma conversa para ver quanto coube a cada participante e quais modelos ele usou.
 

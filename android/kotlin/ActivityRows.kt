@@ -225,7 +225,7 @@ object ActivityRows {
             } else append(",NULL")
             append(if (events) ",NULL AS api_usd" else ",${ApiCost.aggregate} AS api_usd")
             // Display only. Keep column 24 strict for sorting, charts and reconciliation.
-            if (ledger && !shortWindow && filter == 0 && cutoff > 0) {
+            if (ledger && !shortWindow && cutoff > 0) {
                 val known = known(cutoff)
                 val sum = "sum(CASE WHEN $known THEN pp END)"
                 append(",CASE WHEN $sum<=$ceiling THEN $sum END")
@@ -284,8 +284,9 @@ object ActivityRows {
         // Count ledger intervals, not calls or percentage points. A later pending
         // interval must never turn an earlier gap into a supported prefix.
         val weeklyGaps = if (cutoff > 0) n - estimated - pending else 0L
+        val waiting get() = pending > 0 && pending == n
         fun weeklyCoverage(): String {
-            if (pending > 0 && pending == n) return "Aguarda leitura"
+            if (waiting) return "Aguarda leitura"
             if (weeklyGaps == 0L || n == 1L) return ""
             val coverage = "${count(estimated)} de ${count(n)} intervalos"
             return when (pending) {
@@ -445,7 +446,7 @@ object ActivityRows {
     @JvmStatic fun available(a: Main, set: SetOfRows): Boolean {
         if (set.shareColumn == null || set.from <= 0 || set.to == Long.MAX_VALUE || set.to <= set.from) return false
         if (!set.shortWindow && !weeklyPeriod(a.p, set)) return false
-        if (set.filter == 0 && !set.shortWindow) {
+        if (!set.shortWindow) {
             val sql = "SELECT sum(pp)${set.where} AND ${set.known(a.p.t)}"
             return a.s.db.rawQuery(sql, set.args).use { it.moveToFirst() && !it.isNull(0) && it.getDouble(0) <= set.ceiling }
         }
@@ -584,6 +585,7 @@ object ActivityRows {
         }
 
         fun value(a: Main, r: Row?, shortForm: Boolean): String = when {
+            metric == WEEKLY && r?.waiting == true -> "Aguarda leitura"
             metric == WEEKLY && shares && r?.partialShare == true -> r.subtotalLabel(a)
             r == null || !amount(r).isFinite() -> "—"
             metric == WEEKLY -> weekly(a, r.pp)
@@ -592,7 +594,7 @@ object ActivityRows {
         }
 
         fun description(a: Main, r: Row?): String {
-            if (metric == WEEKLY && shares && r?.partialShare == true) return "${value(a, r, false)} · $unit"
+            if (metric == WEEKLY && r != null && (r.waiting || shares && r.partialShare)) return "${value(a, r, false)} · $unit"
             if (!amount(r).isFinite()) return "Sem dados · $unit"
             return value(a, r, false).removeSuffix("*") + " $unit" + if (partial(r)) ", soma parcial" else ""
         }

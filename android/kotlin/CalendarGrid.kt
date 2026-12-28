@@ -102,6 +102,8 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
 
     fun partial(i: Int) = valueAt(i) >= 0 && issue(i) != null
 
+    private fun renewed(i: Int) = measured && valueAt(i) >= 0 && days[i].renewal != null && !partial(i)
+
     internal fun coverage(i: Int): String? {
         val day = days[i]
         if (valueAt(i) < 0 && !(measured && day.plateau != null)) return null
@@ -121,7 +123,8 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
     }
 
     // Legenda e grade usam o mesmo perímetro, fechado com pontos equidistantes.
-    fun tile(c: Canvas, x: Float, y: Float, radius: Float, value: Double, partial: Boolean, selected: Boolean) {
+    @JvmOverloads fun tile(c: Canvas, x: Float, y: Float, radius: Float, value: Double, partial: Boolean,
+                           selected: Boolean, renewed: Boolean = false) {
         val density = resources.displayMetrics.density
         val r = if (selected) radius - 1.8f * density else radius
         if (r <= 0f) return
@@ -144,6 +147,9 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
                     pm.getPosTan(j * pm.length / n, point, null)
                     c.drawCircle(point[0], point[1], dot, paint)
                 }
+            } else if (renewed) {
+                paint.color = Screen.mark(a, fill)
+                c.drawCircle(x + .51f * r, y - .51f * r, .29f * r, paint)
             }
         } else {
             paint.color = Screen.contextInk(a, a.bg, a.muted)
@@ -176,15 +182,19 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
             peak > 0 && peak < .05 -> a.percent(peak)
             else -> "${a.number(peak)}%"
         }
-        val partialKey = a.box(true)
-        if (visible.any(::partial)) {
-            partialKey.addView(object : View(a) {
+        val hasRenewal = visible.any(::renewed)
+        val keys = a.box(true)
+        fun key(label: String, renewal: Boolean) {
+            if (keys.childCount > 0) keys.addView(View(a), a.dp(10), 1)
+            keys.addView(object : View(a) {
                 override fun onDraw(canvas: Canvas) {
-                    tile(canvas, width / 2f, height / 2f, width * .45f, samples[samples.size / 2], true, false)
+                    tile(canvas, width / 2f, height / 2f, width * .45f, samples[samples.size / 2], !renewal, false, renewal)
                 }
             }, a.dp(19), a.dp(19))
-            partialKey.addView(a.label(" Parcial", 13, a.muted))
+            keys.addView(a.label(" $label", 13, a.muted))
         }
+        if (visible.any(::partial)) key("Parcial", false)
+        if (hasRenewal) key("Renovação", true)
         val ramp = a.box(true)
         if (samples.size > 1) ramp.addView(a.label(if (measured) "0%  " else "1  ", 13, a.muted))
         val size = a.dp(if (a.large()) 10 else 14)
@@ -195,20 +205,21 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
             ramp.addView(View(a), a.dp(3), 1)
         }
         ramp.addView(a.label(maximum, 13, a.muted))
-        partialKey.measure(0, 0)
+        keys.measure(0, 0)
         ramp.measure(0, 0)
-        val stack = partialKey.measuredWidth + ramp.measuredWidth + a.dp(12) > a.dp(a.width() - 40)
+        val stack = keys.measuredWidth + ramp.measuredWidth + a.dp(12) > a.dp(a.width() - 40)
         val line = a.box(!stack)
         line.tag = "calendar-legend"
-        line.addView(partialKey)
+        line.addView(keys)
         if (!stack) a.flex(line, View(a))
         line.addView(ramp)
         val title = if (measured) "Consumo observado" else "Intervalos de atividade"
         val scale = if (peak == 0.0) "Consumo observado nos dias com leitura: 0%."
             else "O tom mais intenso indica o maior valor diário neste calendário: $maximum."
-        val help = "$scale\n\nPontilhado: dia parcial. Selecione o dia para ver o motivo." +
-            "\nBorda: dia selecionado\nVazio: sem dados\nPonto: fora do histórico"
-        line.contentDescription = "$title. $scale Toque para consultar os símbolos do calendário."
+        val renewalKey = if (hasRenewal) " Ponto no canto: Renovação sem fechamento. O valor é o mínimo medido." else ""
+        val help = "$scale$renewalKey\n\nPontilhado: dia parcial. Selecione o dia para ver o motivo." +
+            "\nBorda: dia selecionado\nVazio: sem dados\nPonto isolado: fora do histórico"
+        line.contentDescription = "$title. $scale$renewalKey Toque para consultar os símbolos do calendário."
         a.touch(line, Color.TRANSPARENT, 12) { a.explain(title, help) }
         a.body.addView(line, -1, -2)
     }
@@ -245,7 +256,7 @@ class CalendarGrid(@JvmField val a: Main, @JvmField val first: Long, @JvmField v
                 canvas.drawCircle(x, y, a.dp(1.5f).toFloat(), paint)
                 continue
             }
-            tile(canvas, x, y, r, valueAt(i), partial(i), day == a.day && a.scope == Screen.DAY)
+            tile(canvas, x, y, r, valueAt(i), partial(i), day == a.day && a.scope == Screen.DAY, renewed(i))
         }
     }
 

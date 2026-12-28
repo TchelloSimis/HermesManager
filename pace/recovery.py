@@ -166,6 +166,64 @@ def _local_holdout(points,weight,invalid,marks,start,end,seed):
     return best
 
 
+def _resume(points,weight,window,invalid,marks,at,index,rate):
+    """A meter-only posting ends a batch, not the rest of the cycle.
+
+    Quarantine the entire step. Keep only the pre-existing frozen slope;
+    never use the jump as a feature, a training example or a budget. New
+    activity must independently support that slope. No search for easier
+    boundaries, no transferable approval, no debit beyond a supported cut.
+    """
+    left,base,deadline=points[at]
+    anchor=latest=None
+    for i in range(at+1,len(points)):
+        right,u,d=points[i]
+        if (type(u) not in (float,int) or not 0<=base<=u<100 or type(d) is not int
+                or d!=deadline or not right<d<=right+604800 or not 0<right-left<=900
+                or bisect_right(invalid,left)!=bisect_right(invalid,right)
+                or bisect_right(marks,left)!=bisect_right(marks,right)):break
+        w=weight(left,right,index)
+        if not w:
+            if window(left,right):break
+            if u!=base:
+                if u-base!=1:break
+                if latest:yield latest
+                anchor=right;initial=u;latest=None
+                active=groups=0;phase=lo=hi=0.
+                forecast=actual=error=baseline=0.
+                pmin=ymin=float('inf');pmax=ymax=0.
+                qualified=False
+        else:
+            if anchor is None:break
+            active+=1
+            predicted=w*rate;delta=u-base
+            if abs(predicted-delta)>1+1e-8:break
+            phase+=predicted-delta
+            lo=min(lo,phase);hi=max(hi,phase)
+            moved=u-initial
+            if (active>=3 and moved>=1 and hi-lo<1-1e-8
+                    and abs(phase)<=max(.5,.15*moved)):
+                latest=anchor,right,moved,active,'meter-resume'
+            # Sparse workloads can post in different polls. Compare fixed,
+            # disjoint six-active-poll forecasts against zero and the mean
+            # of *preceding* groups. A partial group can only veto its tail.
+            forecast+=predicted;actual+=delta
+            if active%6==0:
+                if abs(forecast-actual)>1+1e-8:break
+                prior=(moved-actual)/groups if groups else 0.
+                groups+=1;error+=abs(forecast-actual);baseline+=abs(prior-actual)
+                pmin=min(pmin,forecast);pmax=max(pmax,forecast)
+                ymin=min(ymin,actual);ymax=max(ymax,actual)
+                qualified=(groups>=3 and moved>=2 and ymax>ymin and pmax-pmin>1e-8
+                           and error+1e-8<min(moved,baseline)
+                           and abs(phase)<=max(1.,.15*moved))
+                forecast=actual=0.
+            if qualified and abs(forecast-actual)<=1+1e-8 and abs(phase)<=max(1.,.15*moved):
+                latest=anchor,right,moved,groups,'meter-batches'
+        left,base=right,u
+    if latest:yield latest
+
+
 def restore(c,low,stamp,proof,results,credits,marks,audit,refined,protected):
     samples=list(telemetry.weekly(c,low,stamp))
     times=[p[0] for p in samples]; marks=sorted(marks)
@@ -296,3 +354,10 @@ def restore(c,low,stamp,proof,results,credits,marks,audit,refined,protected):
         if closing:
             right,moved,checks=closing
             debit(end,right,moved,j,rate,'closing',start,checks)
+    # Add-only, after all prior recovery paths. A quiet jump cannot be
+    # mistaken for an interrupted poll or spent by a spanning counter.
+    for start,end,amount,j,rate,method in credits:
+        at=bisect_left(times,end)
+        if at==len(times) or times[at]!=end:continue
+        for left,right,moved,checks,source in _resume(samples,weight,window,invalid,marks,at,j,rate):
+            debit(left,right,moved,j,rate,source,left,checks)

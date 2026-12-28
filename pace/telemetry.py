@@ -609,6 +609,27 @@ def _single_increment(c, key, sid, model, end, counts, current, op, stamp):
             and outcome in ('success','completed','stream') and aux=? and model=?
             and ended>=? and ended<? and inp=? and outp=? and rd=? and wr=? and reason=?""",
             (stamp,i+o+h+w,op,model,end,end+1,i,o,h,w,r)).fetchone()
+    if op=='background_review' and not unique:
+        # A review can use the same API callback as a primary request. Only
+        # the live signed route names the task. Require an exclusive receipt
+        # and an independent main increment for the very same observer.
+        matches=c.execute("""select sid,profile,receipt,kind,aux,lost=0 and total=? and
+                available_at<=? and available_at-ended between -1 and 900
+            from signal_attempt where provider='openai-codex' and model=?
+            and outcome in ('success','completed','stream') and ended>=? and ended<?
+            and inp=? and outp=? and rd=? and wr=? and reason=? limit 2""",
+            (i+o+h+w,stamp,model,end,end+1,i,o,h,w,r)).fetchall()
+        if len(matches)!=1:return False
+        tag,profile,receipt,kind,aux,ok=matches[0]
+        if not ok or kind!='post_api_request' or aux not in (None,'','none','other') or not receipt:return False
+        if c.execute('select count(*) from signal_attempt where receipt=?',(receipt,)).fetchone()[0]!=1:return False
+        # Reject even a potential overlapping claimant, including the 60s
+        # timestamp tolerance used for cumulative deltas and model aliases.
+        if c.execute("""select 1 from ledger where provider='openai-codex' and route is not ?
+                and first_at<=? and last_at>=? and calls>0
+                and coalesce(inp>=?,1) and coalesce(outp>=?,1) and coalesce(rd>=?,1) limit 1""",
+                (key,end+60,end,i,o,h)).fetchone():return False
+        unique=True
     if not unique or not tag or not profile:return False
     # Observer and ledger pseudonyms are different. Bind the auxiliary tag
     # to the same owner by matching an entire signed main increment as well.

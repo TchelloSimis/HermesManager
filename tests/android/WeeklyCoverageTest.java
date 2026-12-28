@@ -103,6 +103,26 @@ public class WeeklyCoverageTest {
         assertEquals(WEEKLY,a.metric);
     }
 
+    @Test public void pendingWorkCannotBlankTheWholeModelOrRoutine() {
+        put(41,null,"");
+        ActivityChecks.refresh(a,WEEKLY);
+        assertEquals("Aguarda leitura", ((TextView)a.body.findViewWithTag("usage-value")).getText().toString());
+        put(34,.5,"");
+        a.s.db.execSQL("UPDATE ledger SET k='rotina'");
+        for (int group : new int[]{3,2}) {
+            a.group=group;
+            View sheet=open("0,5% até 18:40");
+            assertEquals("0,5% até 18:40",((TextView)sheet.findViewWithTag("session-amount")).getText().toString());
+            assertNull(sheet.findViewWithTag("session-gaps"));
+            a.dialog.dismiss(); settle();
+        }
+        a.group=3; put(37,null,"");
+        View sheet=open("0,5% parcial");
+        press(sheet.findViewWithTag("session-gaps"));
+        assertTrue(words(sheet.findViewWithTag("session-gap-items")).contains("18:37"));
+        assertTrue(Double.isNaN(new Selection(a,MIDNIGHT,NOW,false).total.pp));
+    }
+
     @Test public void aForecastBreakIsNotAlwaysAnAttributionGap() {
         put(29,0.5,"");
         for (String example : new String[]{"cap", "short", "long", "correction"}) {

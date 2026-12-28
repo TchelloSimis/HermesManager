@@ -45,6 +45,41 @@ public class WeeklySegmentsTest {
             a.p.add(t,t < H+300 ? 40 : t < R-300 ? 99 : t < R ? 100 : t == R ? 0 : 60,t < R ? R : R+Pace.WEEK);
     }
 
+    @Test public void unclosedRenewalIsNotAnOutageOrAnEstimatedCharge() {
+        for (long t = MIDNIGHT; t <= NOW; t += 300)
+            a.p.add(t,t < H ? 40 : t < R ? 49 : t == R ? 0 : 3,t < R ? RESET : R+Pace.WEEK);
+        put(2,1.,0); put(32,1.,1);
+        a.hour = 18; ActivityChecks.refresh(a,WEEKLY);
+        CalendarGrid grid = a.body.findViewWithTag("calendar");
+        int i = (int)(DAY-grid.first);
+        assertFalse(grid.partial(i));
+        assertEquals(12.,grid.days[i].total,0.);
+        android.graphics.Bitmap image = draw(grid);
+        try {
+            float x = grid.left + grid.step*(i/7+.5f), y = grid.top + grid.row*(i%7+.5f);
+            float corner = .51f*(grid.step/2-a.dp(1.5f)-1.8f);
+            assertEquals(a.accent,image.getPixel((int)x,(int)y));
+            assertNotEquals(a.accent,image.getPixel((int)(x+corner),(int)(y-corner)));
+            assertEquals(a.accent,image.getPixel((int)(x-corner),(int)(y-corner)));
+        } finally { image.recycle(); }
+        assertTrue(grid.getStateDescription().toString().contains("mínimo medido"));
+        assertTrue(grid.getStateDescription().toString().contains("Renovação sem fechamento"));
+        View legend = a.body.findViewWithTag("calendar-legend");
+        assertTrue(legend.getContentDescription().toString().contains("Renovação"));
+        StringBuilder keys = new StringBuilder(); collect(legend,new ArrayList<>(),keys);
+        assertTrue(keys.toString().contains("Renovação"));
+        assertFalse(keys.toString().contains("Parcial"));
+        assertTrue(label(a.body,"hour-reading").contains("Renovação sem fechamento"));
+        // The 9% delta closes at 18:00, in the preceding hour.
+        assertTrue(label(a.body,"hour-reading").contains("mínimo medido na hora: 3% do plano"));
+        assertFalse(ActivityChecks.graph(a).describe(H-3600).contains("Renovação"));
+        assertTrue(a.body.findViewWithTag("activity-period").getContentDescription().toString().contains("Mínimo medido: 12%"));
+        assertEquals("2%",label(a.body,"usage-total"));
+        press(legend);
+        TextView help = a.dialog.findViewById(android.R.id.message);
+        assertTrue(help.getText().toString().contains("mínimo medido"));
+    }
+
     @Test public void dailySumMayExceedOneWindowEvenInOneRootAndHour() {
         renew(); put(2,55.,0); put(32,55.,1);
         assertEquals(120.,new Screen.Day(a.p,DAY,NOW).total,0.);

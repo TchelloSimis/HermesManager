@@ -1,13 +1,13 @@
-# Hermes Manager 1.7.8
+# Hermes Manager 1.7.9
 
 Bridge: 1.4.1
 
-**Calendário.** O dia de hoje mostra até que hora há leituras. O pontilhado indica uma lacuna, não as horas que ainda não chegaram. Toque no dia para ver o horário e o motivo, como início do histórico, atraso na coleta ou renovação sem leitura de fechamento.
+**Atividade.** Uma renovação entre duas leituras regulares agora aparece separada de uma falha de coleta. Sem a leitura de fechamento, o Manager indica que o consumo do dia é um mínimo. O cálculo soma os trechos observados de cada ciclo sem subtrair o saldo de um ciclo do outro. Lacunas reais continuam sinalizadas.
 
-**Uso semanal estimado.** Quando falta uma parte do total, abra a conversa e toque em **Ver intervalos sem estimativa**. O Manager distingue o que ainda aguarda a próxima leitura do que ficou sem estimativa no histórico. O detalhamento por modelo e participante segue o mesmo recorte. Nos dias de renovação, os totais válidos dos dois ciclos aparecem juntos, mesmo quando passam de 100 pontos percentuais. Uma lacuna não apaga as parcelas comprovadas dos outros trechos.
+**Uso semanal estimado.** Uma chamada ainda pendente não apaga o valor conhecido de um modelo, uma rotina ou um agente. A lista e os detalhes mostram até que hora há estimativas ou avisam se falta algum intervalo anterior à leitura.
 
-**Ponte Pace 1.5.10.** A variante opcional recupera estimativas com base em chamadas confirmadas e no avanço observado do medidor. Uma leitura nova não descarta trechos anteriores que continuam comprovados. A ponte não inventa leituras nem transfere saldo entre ciclos. Os ajustes de cálculo exigem a atualização dessa ponte; o APK sozinho não altera o serviço no computador.
+**Ponte Pace.** A ponte Pace 1.5.11 volta a avaliar as conversas e rotinas depois de um avanço isolado do medidor sem chamadas. Esse ponto fica fora da retomada. O cálculo usa os recibos e o consumo observado depois dele. Também reconhece revisões em segundo plano com um recibo de chamada normal quando há confirmação independente da sessão e da rota.
 
-A ponte padrão continua na versão 1.4.1. Não é preciso refazer o vínculo nem mudar de variante.
+O APK atualiza o calendário. A correção das estimativas exige a nova versão da ponte Pace no computador. A ponte padrão continua na versão 1.4.1. Não é preciso mudar de variante nem refazer o vínculo.
 
-Android 11 ou superior · `br.com.tchello.pace` · `versionCode 37` · [Instalação](SETUP.md) · [Atualizações](UPDATES.md)
+Android 11 ou superior · `br.com.tchello.pace` · `versionCode 38` · [Instalação](SETUP.md) · [Atualizações](UPDATES.md)

@@ -475,9 +475,17 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
 
     fun describe(t: Long): String {
         if (activity != null) {
-            val amount = if (t >= a.now()) "hora futura"
+            val now = a.now()
+            val amount = if (t >= now) "hora futura"
                 else activity.description(a, activity.hours.getOrNull(((t - from) / 3600).toInt()))
-            return "${a.date(t, "HH:mm")} – ${a.date(minOf(t + 3600, to), "HH:mm")} · $amount"
+            val end = minOf(t + 3600, to)
+            val notice = if (p.renewal(t, end, now) == null) "" else {
+                // The selected series may be estimated, filtered or in another unit.
+                val measured = p.calendarObserved(t / Pace.HOUR, now)
+                "\nRenovação sem fechamento" + if (measured.isFinite())
+                    " · mínimo medido na hora: ${a.number(measured)}% do plano" else ""
+            }
+            return "${a.date(t, "HH:mm")} – ${a.date(end, "HH:mm")} · $amount$notice"
         }
         var at = t
         val result: String

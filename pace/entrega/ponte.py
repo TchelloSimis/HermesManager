@@ -19,11 +19,11 @@ import tempfile
 import threading
 import time
 
-VERSION = '1.5.10'
+VERSION = '1.5.11'
 # Only this verified prior installation can be upgraded in place.
-PREVIOUS = '892d24b1b75c469bac543f51fda5c19ec505112e8fbae38df995a56ca7862196'
+PREVIOUS = 'e148d661a653d75ee6629831d5e55a9cd1f0b5956a77e133c0d21a656b42bcd5'
 def deployed_version(digest):
-    return '1.5.7' if digest == PREVIOUS else VERSION
+    return '1.5.10' if digest == PREVIOUS else VERSION
 FILES = ('devices.py', 'pace_switch.py', 'Atualizar.sh', 'GUIA.md', 'Iniciar.sh', 'README.md', 'bridge.py', 'gateway_activity.py',
          'entrega/ponte.py', 'pace_observer/__init__.py', 'signals_pace.py', 'telemetry.py', 'estimates.py', 'calibration.py', 'groupfit.py', 'pooled.py', 'weighted.py', 'recovery.py', 'plan_audit.py', 'pace_observer/plugin.yaml')
 CHECKS = 'SHA256SUMS'
@@ -367,7 +367,7 @@ def backup(b, host, files):
     with readonly(STATE) as source:
         before = inspect(source)
         directory(BACKUPS, True, True)
-        snap = Path(tempfile.mkdtemp(prefix='antes-1.5.10-', dir=BACKUPS))
+        snap = Path(tempfile.mkdtemp(prefix='antes-1.5.11-', dir=BACKUPS))
         for name, raw in files.items():
             write_new(snap/name, raw)
         with closing(sqlite3.connect(snap/'pace.db')) as out:
@@ -387,7 +387,7 @@ def backup(b, host, files):
                 preserved(before, check)
         finally:
             b.ROOT = STATE
-    write_new(snap/'VERIFICADO', b'1.5.10\n')
+    write_new(snap/'VERIFICADO', b'1.5.11\n')
     for path in (snap, BACKUPS, BACKUPS.parent):
         fd = os.open(path, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
         try:

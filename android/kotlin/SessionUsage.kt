@@ -147,7 +147,7 @@ internal class SessionUsage @JvmOverloads constructor(
 
     fun participant(key: String?): String = if (actors.isEmpty()) "" else byActor[key]?.title.orEmpty()
 
-    val weeklyDetail get() = shareColumn == "pp" && set.filter == 0 && cutoff > 0 &&
+    val weeklyDetail get() = shareColumn == "pp" && cutoff > 0 &&
         set.from > 0 && set.to != Long.MAX_VALUE && !total.pp.isFinite()
 
     fun hasIntervalShare(c: Cursor) = share && !c.isNull(7) &&

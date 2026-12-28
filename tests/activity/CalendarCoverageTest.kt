@@ -120,6 +120,11 @@ class CalendarCoverageTest {
             q.add(start + 900, used + 2, next)
             val partial = Screen.Day(q, day, q.t)
             assertEquals(3.0, partial.total, 0.0)
+            if (partial.renewal != null) {
+                assertNull(partial.issue)
+                assertTrue(partial.ongoing)
+                return partial.renewal.cause
+            }
             assertFalse(partial.ongoing)
             return partial.issue?.cause
         }
@@ -165,6 +170,37 @@ class CalendarCoverageTest {
         assertEquals(Pace.Cause.DEADLINE, cause(300, w, w, 1.0))
     }
 
+    @Test fun firstPositiveReadingNeedsAnObservedZeroAndAConfirmedRoll() {
+        val p = Pace()
+        p.add(start, 48.0, reset)
+        p.add(start + 300, 49.0, reset)
+        p.add(start + 600, 0.0, start + 600 + Pace.WEEK)
+        p.add(start + 900, 3.0, start + 840 + Pace.WEEK)
+        val d = Screen.Day(p, day, p.t)
+        assertNull(d.issue)
+        assertNotNull(d.renewal)
+        assertEquals(4.0, d.total, 0.0)
+        assertEquals(1.0, Screen.Day(p, day, p.t - 1).total, 0.0)
+        assertEquals(1.0, p.observed(start / Pace.HOUR), 0.0)
+        assertTrue(p.span(start + 600, p.t).isNaN())
+        assertEquals(Pace.Cause.LATE, Screen.Day(p, day, p.t + 901).issue?.cause)
+        assertEquals(Pace.Cause.END, Screen.Day(p, day, end).issue?.cause)
+        p.add(start + 3000, 9.0, p.reset)
+        val mixed = Screen.Day(p, day, p.t)
+        assertEquals(Pace.Cause.GAP, mixed.issue?.cause)
+        assertTrue(mixed.note(time = ::clock)!!.contains("Renovação sem fechamento"))
+        assertEquals(4.0, mixed.total, 0.0)
+
+        val q = Pace()
+        q.add(start, 48.0, reset)
+        q.add(start + 300, 49.0, reset)
+        q.add(start + 600, 3.0, start + 550 + Pace.WEEK)
+        q.add(start + 900, 4.0, q.reset)
+        val baseline = Screen.Day(q, day, q.t)
+        assertNotNull(baseline.renewal)
+        assertEquals(2.0, baseline.total, 0.0) // no zero seen: do not add the first 3%
+    }
+
     @Test fun laterSamplesCannotLeakIntoTheVisibleHour() {
         val p = Pace()
         p.add(start, 2.0, reset)
@@ -177,7 +213,7 @@ class CalendarCoverageTest {
         assertEquals("Em andamento · até 00:05", prefix.note(time = ::clock))
         assertEquals(19.0, Screen.Day(p, day, start + 1799).total, 0.0)
         assertEquals(93.125, Screen.Day(p, day, start + 1800).total, 0.0)
-        assertEquals("Parcial · renovação sem fechamento · 00:30–00:35",
+        assertEquals("Em andamento · até 00:35\nRenovação sem fechamento · 00:30–00:35 · mínimo medido",
             Screen.Day(p, day, p.t).note(time = ::clock))
         val expiring = Pace().apply { add(start, 0.0, start + 600); add(start + 300, 1.0, start + 600) }
         assertEquals(Pace.Cause.EXPIRED, Screen.Day(expiring, day, start + 600).issue?.cause)

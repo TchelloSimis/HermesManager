@@ -63,6 +63,18 @@ public class WeeklyHintActivityTest {
         return text.toString();
     }
 
+    @Test public void currentCyclePreviewAfterUpgradeShowsProvisionalShare() {
+        a.metric = WEEKLY;
+        put(35,null,.5,"");
+        a.body.removeAllViews();
+        assertTrue(ActivityRows.show(a,Screen.cycle(a.p),a.p.t+1,true));
+        String preview=words(a.body);
+        assertFalse(preview,preview.contains("Ainda sem estimativas"));
+        assertEquals("0,5% · provisória",((TextView)a.body.findViewWithTag("usage-value")).getText().toString());
+        ActivityChecks.refresh(a,WEEKLY);
+        assertEquals("0,5% · provisória",((TextView)a.body.findViewWithTag("usage-value")).getText().toString());
+    }
+
     @Test public void onlyPredictionAfterReadingIsVisibleButNotMeasured() {
         put(41,null,.5,"child");
         a.metric = -1;

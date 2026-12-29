@@ -144,6 +144,7 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
                 note = if (e.pending) "Coleta em andamento" else "Coleta incompleta"
             } catch (e: Exception) {
                 note = when {
+                    e is android.database.SQLException -> "Falha no banco de dados do celular. Sincronização não concluída."
                     e is SecurityException -> "Acesso recusado. Confira o vínculo e o relógio."
                     file != null && !s.pref.contains("url") -> "Não foi possível vincular. Verifique o convite e a conexão."
                     else -> "Sem conexão com o computador"

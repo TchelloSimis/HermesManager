@@ -88,9 +88,26 @@ public class WeeklyHintSyncTest {
         p.getJSONObject("pace2").put("provider","anthropic"); reject(p);
         assertEquals(0,rows("ledger")); assertEquals(0,rows("applied"));
     }
+    @Test public void upgradeAfterFailed180RefreshPublishesAllPages() throws Exception {
+        JSONObject saved=page(0,false); saved.remove("weekly_hint"); merge(saved);
+        // 1.8.0 upgraded both V2 ledgers but missed the capability table.
+        db.execSQL("DROP TABLE weekly_capability");
+        db.execSQL("DELETE FROM applied");
+        setup();
+        assertEquals(SyncImage.START,SyncImage.request(db));
+        assertEquals(1,rows("last_good"));
+        merge(page(0,true)); setup();
+        assertEquals(1,rows("ledger WHERE weekly_hint IS NULL"));
+        merge(page(1,false)); setup();
+        assertEquals(1,rows("weekly_capability"));
+        assertEquals(1,rows("ledger WHERE pp=.75 AND weekly_hint=pp"));
+        assertEquals(1,rows("ledger WHERE pp IS NULL AND weekly_hint=1.5"));
+        assertTrue(SyncImage.request(db).endsWith(IMAGE));
+    }
     @Test public void upgradeResumesLegacyButRequiresFullReplay() throws Exception {
         JSONObject legacy=page(0,false); legacy.remove("weekly_hint"); merge(legacy);
         JSONObject head=page(0,true); head.remove("weekly_hint"); merge(head);
+        db.execSQL("DROP TABLE weekly_capability");
         for(String table:new String[]{"ledger","incoming_ledger"})
             db.execSQL("ALTER TABLE "+table+" DROP COLUMN weekly_hint");
         setup();

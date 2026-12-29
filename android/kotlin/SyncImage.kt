@@ -34,7 +34,6 @@ object SyncImage {
         db.execSQL("CREATE TABLE IF NOT EXISTS transfer(single INTEGER PRIMARY KEY,job TEXT,sizes TEXT,meta TEXT,at INTEGER)")
         db.execSQL("CREATE TABLE pace2(single INTEGER PRIMARY KEY,epoch INTEGER,attempts INTEGER,observed INTEGER,estimate REAL,estimated_at INTEGER,status TEXT,collected INTEGER)")
         db.execSQL("CREATE TABLE IF NOT EXISTS receipt(single INTEGER PRIMARY KEY,summary TEXT)")
-        db.execSQL("CREATE TABLE IF NOT EXISTS weekly_capability(single INTEGER PRIMARY KEY)")
         db.execSQL("CREATE TABLE IF NOT EXISTS last_good(single INTEGER PRIMARY KEY,at INTEGER)")
         db.execSQL("CREATE TABLE IF NOT EXISTS labels(a TEXT,id TEXT,title TEXT,channel TEXT,routine TEXT,delegates INTEGER,PRIMARY KEY(a,id))")
     }
@@ -53,6 +52,13 @@ object SyncImage {
         if (scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='attribution_v2'") == 0L) {
             db.execSQL("CREATE TABLE attribution_v2(epoch INTEGER,collected INTEGER,renewal INTEGER,short INTEGER PRIMARY KEY," +
                 "reason TEXT,train INTEGER,checks INTEGER,assigned INTEGER,excluded INTEGER,disagreements INTEGER,active INTEGER)")
+            db.execSQL("DELETE FROM applied")
+        }
+        // Journal.create only runs for a new cache. A V2 cache upgraded by
+        // 1.8.0 can already have both columns but lack the publication marker.
+        // Force a complete image once, without losing the visible receipt.
+        if (scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='weekly_capability'") == 0L) {
+            db.execSQL("CREATE TABLE weekly_capability(single INTEGER PRIMARY KEY)")
             db.execSQL("DELETE FROM applied")
         }
         var replay = false

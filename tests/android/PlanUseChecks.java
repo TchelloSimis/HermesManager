@@ -17,7 +17,7 @@ public final class PlanUseChecks {
         return a.dialog.findViewById(android.R.id.content);
     }
 
-    private static String words(View v) {
+    static String words(View v) {
         StringBuilder out = new StringBuilder();
         if (v instanceof TextView) out.append(((TextView)v).getText()).append('\n');
         if (v instanceof ViewGroup) {
@@ -81,6 +81,23 @@ public final class PlanUseChecks {
         history.put(t-300,90.0); history.put(t,86.0);
         a.five = new FiveHour.Result(t,t+1800,86,false,"",history,new TreeMap<>(),Collections.emptySet());
         View v = sheet(a);
+        // The partly priced routine is listed once by its normal alias, never
+        // charged to the reconciliation. Withdrawing its only share hides it.
+        value(v,"plan-routines","4%");
+        value(v,"plan-strict","5%");
+        value(v,"plan-rest","5%");
+        value(v,"plan-routine-coverage","Parcial");
+        value(v,"plan-routine-missing","2 de 4 sem estimativa");
+        assertTrue(words(v).contains("Oculto"));
+        assertFalse(words(v).contains("Externo"));
+        assertNull(v.findViewWithTag("plan-bar"));
+        assertTrue(v.findViewWithTag("plan-short").performClick());
+        value(v,"plan-routines","2,5%");
+        value(v,"plan-rest","2%");
+        value(v,"plan-routine-coverage","Parcial");
+        a.dialog.dismiss();
+        db.execSQL("UPDATE ledger SET pp=NULL,short_pp=NULL WHERE id='b'");
+        v = sheet(a);
         value(v,"plan-rest","5%");
         assertFalse(words(v).contains("Só as estimativas completas"));
         value(v,"plan-before","20%");
@@ -135,9 +152,12 @@ public final class PlanUseChecks {
         v = sheet(a);
         value(v,"plan-routines","3%");
         assertTrue(v.findViewWithTag("plan-short").performClick());
-        assertNull(v.findViewWithTag("plan-routines"));
+        value(v,"plan-routines","0,5%");
+        value(v,"plan-routine-share","0,5%");
+        value(v,"plan-routine-coverage","Parcial");
+        value(v,"plan-strict","0,5%");
         value(v,"plan-rest","3,5%");
-        assertNull(v.findViewWithTag("plan-routine-share"));
+        assertNull(v.findViewWithTag("plan-bar"));
         a.dialog.dismiss();
 
         a.p = new Pace();
@@ -227,6 +247,17 @@ public final class PlanUseChecks {
             a.p.add(t-300,0,t+3600);
             a.p.add(t,11,t+3600);
             View v = sheet(a);
+            value(v,"plan-assigned","5%");
+            value(v,"plan-coverage","Parcial");
+            value(v,"plan-strict","2%");
+            value(v,"plan-rest","9%");
+            value(v,"plan-missing","1 de 3 sem estimativa");
+            assertTrue(words(v).contains("Oculto"));
+            assertFalse(words(v).contains("Externo"));
+            assertNull(v.findViewWithTag("plan-bar"));
+            a.dialog.dismiss();
+            db.execSQL("UPDATE ledger SET pp=NULL WHERE id='b'");
+            v = sheet(a);
             value(v,"plan-observed","11%");
             assertNull(v.findViewWithTag("plan-before"));
             value(v,"plan-assigned","2%");
@@ -310,13 +341,14 @@ public final class PlanUseChecks {
             NativeRender.press(v.findViewWithTag("plan-week"));
             NativeRender.press(v.findViewWithTag("plan-short"));
             assertNull(v.findViewWithTag("plan-details"));
-            assertTrue(words(v).contains("Sincronize novamente"));
+            assertTrue(words(v).contains("Faltam dados para estimar tarefas simultâneas."));
+            assertFalse(words(v).contains("Sincronize novamente"));
             db.execSQL("UPDATE attribution_v2 SET reason='collecting' WHERE short=1");
             NativeRender.press(v.findViewWithTag("plan-week"));
             NativeRender.press(v.findViewWithTag("plan-short"));
             assertNull(v.findViewWithTag("plan-details"));
             assertNull(v.findViewWithTag("plan-group-state"));
-            assertFalse(words(v).contains("Sincronize novamente"));
+            assertFalse(words(v).contains("Faltam dados"));
             value(v,"plan-observed","4%");
             a.dialog.dismiss();
             a.s.planProvider = "anthropic";
@@ -355,7 +387,8 @@ public final class PlanUseChecks {
             a.p.add(t-1200,20,t+3600);
             a.p.add(t,31,t+3600);
             v = sheet(a);
-            assertTrue(words(v).contains("Leituras incompletas"));
+            value(v,"plan-observed","11%");
+            assertNotNull(v.findViewWithTag("plan-gap"));
             assertNull(v.findViewWithTag("plan-bar"));
             assertNull(v.findViewWithTag("plan-rest"));
             a.dialog.dismiss();

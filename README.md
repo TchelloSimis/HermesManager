@@ -49,6 +49,6 @@ Desde a versão 1.7.0, o modelo calcula uma previsão para cada hora até a reno
 
 Já usa o app? Instale o novo APK por cima do anterior para manter o vínculo. A aba **Gateway** avisa quando a ponte precisa de [atualização](docs/UPDATES.md).
 
-[Como compilar](docs/BUILD.md) · [Notas da versão 1.8.3](docs/RELEASE.md) · [Apache 2.0](LICENSE) · [Componentes de terceiros](THIRD_PARTY.md)
+[Como compilar](docs/BUILD.md) · [Notas da versão 1.8.4](docs/RELEASE.md) · [Apache 2.0](LICENSE) · [Componentes de terceiros](THIRD_PARTY.md)
 
 Projeto independente, sem vínculo oficial com Nous Research, OpenAI ou Anthropic.

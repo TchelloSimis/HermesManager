@@ -7,27 +7,51 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** Plan readings and the subsets explained by complete chat and routine estimates. */
+/** Keep the meter, its reconciliation and the estimates shown in the lists distinct. */
 object PlanUse {
-    private data class Window(val first: Long, val at: Long, val before: Double, val observed: Double)
+    private data class Window(val first: Long, val at: Long, val before: Double, val latest: Double,
+                              val observed: Double, val continuous: Boolean, val gap: Boolean)
 
+    // The change in a cumulative counter needs two comparable endpoints, not a
+    // reading at every poll. Never bridge a correction, fill a gap or relax span().
     private fun week(a: Main): Window? {
         val p = a.p
         if (!Screen.hasWeek(p) || a.now() !in p.t until p.reset) return null
         val first = Screen.cycle(p)
         val before = p.used[first] ?: return null
-        return Window(first, p.t, before, ActivityRows.delta(a))
+        val last = p.used[p.t] ?: return null
+        val breaks = p.breaks.subSet(first, false, p.t, true)
+        val comparable = first < p.t && p.reset - first <= Pace.WEEK && p.deadline(first) == p.reset &&
+            breaks.all { at ->
+                val previous = p.used.lowerEntry(at)?.value ?: return@all false
+                p.deadline(at) == p.reset && (p.used[at] ?: return@all false) >= previous
+            }
+        // A correction or a regularly sampled plateau at the cap also breaks
+        // attribution. Neither means that the collector missed a poll.
+        val gap = breaks.any { it - p.used.lowerKey(it) > Pace.MAX_GAP }
+        return Window(first, p.t, before, last, if (comparable) last - before else Double.NaN,
+            breaks.isEmpty(), gap)
     }
 
     private fun five(a: Main): Window? {
         if (!FivePanel.present(a)) return null
         val f = a.five ?: return null
         val first = f.history.ceilingEntry(maxOf(f.cycleStart, f.reset - 18_000L)) ?: return null
-        if (first.key > f.at || f.at !in f.history) return null
-        val continuous = first.key < f.at && f.gaps.none { it > first.key && it <= f.at }
+        if (first.key > f.at || f.history[f.at] != f.left) return null
+        // FiveHour keeps only this cycle and stores *remaining* percentages.
+        val breaks = f.gaps.filter { it > first.key && it <= f.at }
+        val comparable = first.key < f.at && breaks.all { at ->
+            val previous = f.history.lowerEntry(at)?.value ?: return@all false
+            (f.history[at] ?: return@all false) <= previous
+        }
         val delta = first.value - f.left
-        return Window(first.key, f.at, 100 - first.value,
-            if (continuous && delta in 0.0..100.0) delta else Double.NaN)
+        // Use only the clock part of FiveHour.continuous for a missing poll.
+        val gap = breaks.any { at ->
+            val previous = f.history.lowerKey(at) ?: return@any false
+            at / 300 != previous / 300 + 1 || at - previous !in 150L..450L
+        }
+        return Window(first.key, f.at, 100 - first.value, 100 - f.left,
+            if (comparable && delta in 0.0..100.0) delta else Double.NaN, breaks.isEmpty(), gap)
     }
 
     private class Body(a: Main) : LinearLayout(a) {
@@ -175,7 +199,8 @@ object PlanUse {
     private class Ranking(val set: ActivityRows.SetOfRows) {
         val estimates = linkedMapOf<Pair<String, String>, Estimate>()
         var total = 0
-        val share: Double? get() = estimates.values.mapNotNull { it.strict }.takeIf { it.isNotEmpty() }?.sum()
+        val subtotal get() = estimates.values.takeIf { it.isNotEmpty() }?.sumOf { it.total }
+        val partial get() = estimates.size < total || estimates.values.any { it.partial }
     }
 
     // Read the optional overlay independently: widening the reconciliation query
@@ -190,20 +215,20 @@ object PlanUse {
         val current = ActivityRows.SetOfRows("ledger", w.first + 1, until, 0, true)
         for (ranking in listOf(chats, routines)) {
             val rows = if (ranking === chats) current else current.routines()
-            val valid = "origin='assinatura' AND calls>0 AND weekly_hint>0 AND weekly_hint<=100" +
-                " AND (pp IS NULL OR (pp=weekly_hint AND last_at<=${w.at}))"
+            // A repeated pp is already in the window subtotal. Only an unpriced
+            // interval wholly on one side of the reading can add a prediction.
+            val valid = "origin='assinatura' AND calls>0 AND pp IS NULL AND weekly_hint>0 AND weekly_hint<=100" +
+                " AND (last_at<=${w.at} OR first_at>${w.at})"
             val sql = """${rows.select()},
-                sum(CASE WHEN $valid AND pp IS NOT NULL THEN weekly_hint END) AS marked,
-                sum(CASE WHEN $valid AND pp IS NULL AND last_at<=${w.at} THEN weekly_hint END) AS prediction,
-                sum(CASE WHEN $valid AND pp IS NULL AND last_at>${w.at} THEN weekly_hint END) AS later,
-                count(CASE WHEN $valid OR (origin='assinatura' AND pp BETWEEN 0 AND 100 AND last_at<=${w.at}) THEN 1 END) AS covered,
-                sum(CASE WHEN origin='assinatura' AND pp BETWEEN 0 AND 100 AND last_at<=${w.at} THEN pp END) AS metered
+                sum(CASE WHEN $valid AND last_at<=${w.at} THEN weekly_hint END) AS prediction,
+                sum(CASE WHEN $valid AND first_at>${w.at} THEN weekly_hint END) AS later,
+                count(CASE WHEN $valid OR (origin='assinatura' AND pp BETWEEN 0 AND 100 AND last_at<=${w.at}) THEN 1 END) AS covered
                 ${rows.where} GROUP BY ${rows.group}
-                HAVING marked IS NOT NULL OR prediction IS NOT NULL OR later IS NOT NULL
+                HAVING prediction IS NOT NULL OR later IS NOT NULL
                     OR count(CASE WHEN origin='assinatura' AND pp IS NULL AND last_at>${w.at} THEN 1 END)>0
-                ORDER BY coalesce(prediction,0)+coalesce(later,0)+coalesce(marked,0) DESC,a,id"""
+                ORDER BY coalesce(prediction,0)+coalesce(later,0) DESC,a,id"""
             db.rawQuery(sql, rows.args).use { c ->
-                val index = c.getColumnIndexOrThrow("marked")
+                val index = c.getColumnIndexOrThrow("prediction")
                 while (c.moveToNext()) {
                     val row = ActivityRows.Row(c)
                     val key = row.agent to row.id
@@ -213,11 +238,15 @@ object PlanUse {
                         owners[key] = ranking
                         ranking.total++
                     }
-                    // Pending work with no hint is unavailable, not a zero estimate.
-                    if (c.isNull(index) && c.isNull(index + 1) && c.isNull(index + 2)) continue
-                    val strict = ranking.estimates[key]?.strict
-                    ranking.estimates[key] = Estimate(row, strict, c.getDouble(index + 1),
-                        c.getDouble(index + 2), c.getLong(index + 3) < row.n, c.getDouble(index + 4))
+                    val previous = ranking.estimates[key]
+                    // A pending interval without a hint doesn't erase an earlier
+                    // amount, but the displayed list no longer covers every call.
+                    if (c.isNull(index) && c.isNull(index + 1)) {
+                        if (previous != null) ranking.estimates[key] = previous.copy(partial = true)
+                        continue
+                    }
+                    ranking.estimates[key] = Estimate(row, previous?.strict, c.getDouble(index),
+                        c.getDouble(index + 1), c.getLong(index + 2) < row.n, previous?.metered ?: 0.0)
                 }
             }
         }
@@ -232,16 +261,29 @@ object PlanUse {
         fun ranking(rows: ActivityRows.SetOfRows): Ranking {
             val result = Ranking(rows)
             if (rows.source.isEmpty()) return result
-            a.s.db.rawQuery(rows.rank(ActivityRows.WEEKLY, 0, -1), rows.args).use { c ->
+            // Keep column 24 strict. Beside it, sum only supported subscription
+            // rows in (first, at]; rows.where already checks the right edge.
+            // shareColumn is null for legacy data, and never pp on the 5 h tab.
+            val known = rows.shareColumn?.let { x ->
+                "sum(CASE WHEN first_at>${w.first} AND origin='assinatura' AND " +
+                    "typeof($x) IN ('integer','real') AND $x BETWEEN 0 AND 100 THEN $x END)"
+            } ?: "NULL"
+            val sql = """${rows.select()},$known AS plan_known${rows.where}
+                GROUP BY ${rows.group} ORDER BY 25 DESC,8 DESC,6 DESC,1,2,3,4"""
+            a.s.db.rawQuery(sql, rows.args).use { c ->
+                val subtotal = c.getColumnIndexOrThrow("plan_known")
                 while (c.moveToNext()) {
                     val root = c.getString(0) to c.getString(1)
                     if (owners.putIfAbsent(root, result) != null) continue
                     result.total++
                     // SetOfRows rejects mixed origins and incomplete families. The
                     // first reading is the baseline, not a measured interval.
-                    if (c.isNull(24)) continue
-                    val row = ActivityRows.Row(c)
-                    if (row.first > w.first) result.estimates[root] = Estimate(row, row.pp)
+                    if (!c.isNull(24) && c.getLong(4) > w.first) {
+                        val row = ActivityRows.Row(c)
+                        result.estimates[root] = Estimate(row, row.pp)
+                    } else if (!c.isNull(subtotal) && c.getDouble(subtotal) in 0.0..100.0) {
+                        result.estimates[root] = Estimate(ActivityRows.Row(c), partial = true, metered = c.getDouble(subtotal))
+                    }
                 }
             }
             return result
@@ -249,13 +291,7 @@ object PlanUse {
         val chats = ranking(set)
         val routines = ranking(set.routines())
         if (!short) hints(a, w, chats, routines, owners)
-        val chatShare = chats.share
-        val routineShare = routines.share
-        summary(a, page, w, short, both, chatShare, routineShare)
-        if (chatShare == null && routineShare == null && (chats.estimates.isNotEmpty() || routines.estimates.isNotEmpty())) {
-            PaceUI.gap(a, page, 16)
-            page.addView(a.label("Estimativas", 18, a.fg).apply { isAccessibilityHeading = true }, -1, -2)
-        }
+        summary(a, page, w, short, both, chats, routines)
         section(a, page, chats, "Conversas", "plan")
         section(a, page, routines, "Rotinas", "plan-routine")
     }
@@ -349,8 +385,7 @@ object PlanUse {
     }
 
     private fun summary(a: Main, page: LinearLayout, w: Window, short: Boolean, both: Boolean,
-                        chats: Double?, routines: Double?) {
-        val assigned = (chats ?: 0.0) + (routines ?: 0.0)
+                        chatList: Ranking, routineList: Ranking) {
         val card = a.box(false)
         val pad = a.dp(16)
         card.setPadding(pad, pad, pad, pad)
@@ -358,7 +393,12 @@ object PlanUse {
         page.addView(card, -1, -2)
         val period = when { both -> ""; short -> " · 5 h"; else -> " · semana" }
         val single = w.first == w.at
-        val title = (if (single) "Uso na primeira leitura" else "Uso medido") + period
+        val title = when {
+            single -> "Uso na primeira leitura"
+            w.gap && w.observed.isFinite() -> "Variação medida"
+            !w.observed.isFinite() -> "Uso na última leitura"
+            else -> "Uso medido"
+        } + period
         card.addView(PaceUI.weight(a.label(title, 16, a.fg), 560), -1, -2)
         fun percent(n: Double) = ActivityRows.weekly(a, n)
         val observed = w.observed
@@ -367,22 +407,48 @@ object PlanUse {
             "${a.date(w.first, "dd/MM\u00a0HH:mm")} – ${a.date(w.at, end)}"
         }
         card.addView(a.label(interval, 14, a.muted), -1, -2)
-        if (single || observed.isFinite()) {
-            val text = percent(if (single) w.before else observed)
-            card.addView(PaceUI.weight(a.label(text, if (a.large()) 32 else 42, a.fg), 660).apply {
-                tag = if (single) "plan-before" else "plan-observed"
-                contentDescription = "$title: $text"
-            }, -1, -2)
-        } else card.addView(a.label("Leituras incompletas", 18, a.fg), -1, -2)
+        val text = percent(if (observed.isFinite()) observed else w.latest)
+        card.addView(PaceUI.weight(a.label(text, if (a.large()) 32 else 42, a.fg), 660).apply {
+            tag = when { single -> "plan-before"; observed.isFinite() -> "plan-observed"; else -> "plan-latest" }
+            contentDescription = "$title: $text"
+        }, -1, -2)
+        if (!single && !observed.isFinite()) card.addView(a.label("Leituras não comparáveis", 15, a.muted), -1, -2)
+        if (w.gap) card.addView(a.label("A medição não foi contínua.", 14, a.muted)
+            .apply { tag = "plan-gap" }, -1, -2)
         if (!single && w.before > 0) {
             pair(a, card, a.label("Na primeira leitura", 14, a.muted), percent(w.before), "plan-before", a.muted)
+            if (w.gap && observed.isFinite()) {
+                pair(a, card, a.label("Na última leitura", 14, a.muted), percent(w.latest), "plan-latest", a.muted)
+            }
         }
+        val chats = chatList.subtotal
+        val routines = routineList.subtotal
         if (chats == null && routines == null) return
-        val canSplit = observed.isFinite() && assigned <= observed + 1e-8
-        val hasBar = canSplit && assigned > 0 && observed > 0 && (assigned < observed || chats != null && routines != null)
+        // Reconcile only complete families through a continuous meter cutoff.
+        // A net change across a gap doesn't restore the missing intervals.
+        val rows = chatList.estimates.values.asSequence() + routineList.estimates.values
+        val strict = if (!w.continuous || !observed.isFinite()) null
+            else rows.mapNotNull { it.strict }.reduceOrNull(Double::plus)
+        val separate = rows.any { it.strict == null || it.prediction > 0 || it.after > 0 }
+        val assigned = strict?.takeIf { it <= observed + 1e-8 }
+        val hasBar = !separate && assigned != null && assigned > 0 && observed > 0 &&
+            (assigned < observed || chats != null && routines != null)
         val other = Screen.blend(a.soft, a.fg, .43f)
+        fun share(name: String, value: Double, key: String, color: Int) {
+            pair(a, card, a.label(name, 15, a.fg), percent(value), key, dot = color.takeIf { hasBar })
+        }
+        if (separate && strict != null) {
+            share("Com estimativa completa", strict, "plan-strict", a.fg)
+            if (assigned != null) share("Restante do uso medido", maxOf(0.0, observed - assigned), "plan-rest", other)
+        }
+        if (strict != null && assigned == null) {
+            card.addView(a.label("Estimativas acima do uso medido", 15, a.muted), -1, -2)
+        }
         PaceUI.gap(a, card, 10)
-        card.addView(PaceUI.weight(a.label("Estimativas", 16, a.fg), 600).apply { isAccessibilityHeading = true }, -1, -2)
+        val heading = if (chatList.partial || routineList.partial) "Estimativas parciais" else "Estimativas"
+        val label = PaceUI.weight(a.label(heading, 16, a.fg), 600).apply { isAccessibilityHeading = true }
+        if (chats != null && routines != null) pair(a, card, label, percent(chats + routines), "plan-total")
+        else card.addView(label, -1, -2)
         if (hasBar) {
             PaceUI.gap(a, card, 6)
             card.addView(object : View(a) {
@@ -406,14 +472,13 @@ object PlanUse {
             }, -1, a.dp(10))
             PaceUI.gap(a, card, 6)
         }
-        fun share(name: String, value: Double, key: String, color: Int) {
-            pair(a, card, a.label(name, 15, a.fg), percent(value), key, dot = color.takeIf { hasBar })
-        }
         if (chats != null) share("Conversas", chats, "plan-assigned", a.fg)
         if (routines != null) share("Rotinas", routines, "plan-routines", a.accent)
-        if (canSplit) share("Não identificado", maxOf(0.0, observed - assigned), "plan-rest", other)
-        else if (observed.isFinite()) card.addView(a.label("Estimativas acima do uso medido", 15, a.muted), -1, -2)
+        if (!separate && assigned != null) share("Não identificado", maxOf(0.0, observed - assigned), "plan-rest", other)
+        if (rows.any { it.after > 0 }) card.addView(a.label("Incluem atividade após a última leitura.", 14, a.muted), -1, -2)
     }
+
+    private const val COVERAGE = "Faltam dados para estimar tarefas simultâneas."
 
     private fun details(a: Main, page: LinearLayout, short: Boolean, expanded: Boolean, onChange: (Boolean) -> Unit) {
         if (a.s.planProvider != "codex") return
@@ -424,7 +489,7 @@ object PlanUse {
         }
         if (group == null && trial?.reason == "coverage") {
             PaceUI.gap(a, page, 10)
-            page.addView(a.label("Faltam registros. Sincronize novamente.", 15, a.muted), -1, -2)
+            page.addView(a.label(COVERAGE, 15, a.muted), -1, -2)
         }
         if (group == null && entries.isEmpty()) return
         PaceUI.gap(a, page, 12)
@@ -466,12 +531,12 @@ object PlanUse {
                 "active" -> "Disponível"
                 "collecting" -> "Reunindo dados"
                 "validating" -> "Em análise"
-                "coverage" -> "Dados incompletos. Sincronize novamente."
+                "coverage" -> COVERAGE
                 "ambiguous" -> "Origem do uso não confirmada"
                 "unstable" -> "Estimativas divergentes do uso medido"
                 "insufficient" -> if (group.train < 6) "Poucos períodos com tarefas simultâneas" else "Pouca variação no uso"
                 "unidentified" -> "Não foi possível separar o uso por tarefa"
-                else -> "Sem atividade no plano"
+                else -> "Nenhuma tarefa simultânea identificada"
             }
             page.addView(a.label("Tarefas simultâneas", 16, a.fg).apply { isAccessibilityHeading = true }, -1, -2)
             page.addView(a.label(reason, 15, a.muted).apply { tag = "plan-group-state" }, -1, -2)

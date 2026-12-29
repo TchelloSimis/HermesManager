@@ -16,7 +16,9 @@ A previsão pode ficar acima ou abaixo do avanço observado. Uma renovação nã
 
 ### Consumo e cobertura
 
-Em **Ajustes → Uso do plano**, a divisão do uso medido considera apenas as estimativas completas até a última leitura. Cada conversa ou rotina entra uma vez, com suas delegações. **Não identificado** é a diferença entre o uso observado e a soma dessas estimativas antes do arredondamento. Se a soma ultrapassar a leitura, o app omite a barra e a diferença em vez de exibir um valor negativo.
+Em **Ajustes → Uso do plano**, os totais de conversas e rotinas somam os valores das respectivas listas antes do arredondamento, inclusive as parcelas disponíveis de estimativas parciais. Se houver atividade estimada após a última leitura, o app avisa. Uma interrupção entre leituras comparáveis do mesmo ciclo permite mostrar a variação líquida, mas não reconstruir o histórico nem dividir esse consumo entre as conversas.
+
+Quando a medição é contínua, a divisão do uso medido considera apenas as estimativas completas até a última leitura. Cada conversa ou rotina entra uma vez, com suas delegações. **Não identificado** é a diferença entre o uso observado e a soma dessas estimativas antes do arredondamento. Se a soma ultrapassar a leitura, o app omite a barra e a diferença em vez de exibir um valor negativo.
 
 As listas abaixo também incluem estimativas pela atividade e trabalho posterior à leitura. Por isso, a soma das linhas pode diferir da divisão acima. Toque em um valor com seta para abrir as parcelas. O limite de 5 h não reutiliza percentuais semanais.
 

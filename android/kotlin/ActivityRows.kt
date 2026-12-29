@@ -320,20 +320,16 @@ object ActivityRows {
                 else -> "$coverage · ${count(pending)} pendentes"
             }
         }
+        fun shareCoverage(a: Main) = when {
+            !partialShare -> ""
+            !provisional && cutoff > 0 && weeklyGaps == 0L -> "até ${a.date(cutoff, "HH:mm")}"
+            else -> "parcial"
+        }
         fun displayLabel(a: Main): String {
-            val amount = displayShare
-            if (!amount.isFinite()) return when {
-                waiting -> "Aguarda leitura"
-                confidence -> "Indisponível"
-                else -> "—"
-            }
-            val coverage = when {
-                !partialShare -> ""
-                !provisional && cutoff > 0 && weeklyGaps == 0L -> " até ${a.date(cutoff, "HH:mm")}"
-                else -> " parcial"
-            }
-            val number = if (confidence && amount > 0 && amount < .05) a.percent(amount) else weekly(a, amount)
-            return number + coverage + confidenceLabel(confidence, provisional)
+            if (!displayShare.isFinite()) return if (waiting) "Aguarda leitura" else "—"
+            val number = weekly(a, displayShare)
+            val coverage = shareCoverage(a)
+            return if (coverage.isEmpty()) number else "$number $coverage"
         }
         fun subtotalLabel(a: Main) = displayLabel(a)
 
@@ -345,7 +341,7 @@ object ActivityRows {
         fun value(metric: Int, shortForm: Boolean): String {
             if (known[metric] == 0L) return "—"
             val str = if (shortForm) compact(values[metric]) else count(values[metric])
-            return if (known[metric] < n) "$str*" else str
+            return if (known[metric] < n) "$str parcial" else str
         }
 
         fun modality() = when {
@@ -393,6 +389,7 @@ object ActivityRows {
     @JvmStatic fun link(a: Main, label: String, tap: Runnable): TextView =
         PaceUI.weight(a.label(label, 14, a.accent), 550).also {
             it.minimumWidth = a.dp(48)
+            SessionViews.action(it)
             a.touch(it, Color.TRANSPARENT, 12, tap)
         }
 
@@ -407,11 +404,28 @@ object ActivityRows {
                 i == WEEKLY && source.shortWindow -> "Uso de 5 h estimado"
                 else -> unitName(i)
             }
-            val line = a.box(true)
-            a.flex(line, PaceUI.weight(a.label(if (selected) "✓  $title" else title, 16, if (selected) a.accent else a.fg), if (selected) 620 else 400))
-            if (!a.large() && i in 0 until EVENTS && total != null && !source.events) {
-                line.addView(a.label(total.value(i, true), 14, a.muted))
+            val label = PaceUI.weight(a.label(title, 16, if (selected) a.accent else a.fg), if (selected) 620 else 400)
+            val preview = when {
+                total == null -> null
+                i == EVENTS && source.events -> total.value(CALLS, true)
+                source.events -> null
+                i in 0 until EVENTS -> total.value(i, true)
+                i == API_COST && total.usd.isFinite() -> ApiCost.usd(total.usd)
+                i == WEEKLY && (shares || total.waiting) -> total.displayLabel(a)
+                else -> null
             }
+            val line = if (preview != null) {
+                val amount = a.label(preview, 14, a.muted)
+                amount.contentDescription = when {
+                    preview == "—" -> "Sem dados"
+                    i in 0 until EVENTS -> total?.value(i, false)
+                    i == EVENTS -> total?.value(CALLS, false)
+                    else -> preview
+                }
+                SessionViews.pair(a, label, amount)
+            } else a.box(false).apply { addView(label, -1, -2) }
+            SessionViews.action(line)
+            line.isScreenReaderFocusable = true
             line.tag = "usage-option-$i"
             line.isSelected = selected
             line.setPadding(a.dp(12), a.dp(4), a.dp(12), a.dp(4))
@@ -443,12 +457,6 @@ object ActivityRows {
         if (DatabaseUtils.longForQuery(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='weekly_capability'", null) > 0L &&
             DatabaseUtils.longForQuery(db, "SELECT count(*) FROM weekly_capability WHERE single=1", null) > 0L) return true
         return DatabaseUtils.longForQuery(db, "SELECT EXISTS(SELECT 1 FROM ledger WHERE $HINT)", null) != 0L
-    }
-
-    internal fun confidenceLabel(known: Boolean, provisional: Boolean) = when {
-        !known -> ""
-        provisional -> " · provisória"
-        else -> " · calibrada"
     }
 
     private fun knownWeekly(cutoff: Long) =
@@ -534,7 +542,8 @@ object ActivityRows {
         return true
     }
 
-    @JvmStatic fun weekly(a: Main, pp: Double) = a.number(pp) + "%"
+    @JvmStatic fun weekly(a: Main, pp: Double) =
+        if (pp > 0 && pp < .05 || pp > 99.95 && pp < 100) a.percent(pp) else a.number(pp) + "%"
     @JvmStatic fun delta(a: Main): Double {
         val p = a.p
         val start = Screen.cycle(p)
@@ -661,10 +670,11 @@ object ActivityRows {
 
         fun description(a: Main, r: Row?): String {
             if (metric == WEEKLY && r != null && (r.confidence || r.waiting || shares && r.partialShare)) {
-                return "${value(a, r, false)} · $unit"
+                val amount = value(a, r, false)
+                return if (amount == "—") "Sem dados · $unit" else "$amount · $unit"
             }
             if (!amount(r).isFinite()) return "Sem dados · $unit"
-            return value(a, r, false).removeSuffix("*") + " $unit" + if (partial(r)) ", soma parcial" else ""
+            return value(a, r, false).removeSuffix(" parcial") + " $unit" + if (partial(r)) ", soma parcial" else ""
         }
     }
 
@@ -700,30 +710,26 @@ object ActivityRows {
             }
         } else filters(a, list, set, all, s)
 
-        val available = when {
-            percent -> s.shares || !set.shortWindow
-            s.metric == API_COST -> all != null // Manual mode: unpriced roots stay visible, last.
-            else -> s.amount(all).isFinite()
-        }
+        // Unpriced and unattributed rows are still inspectable in manual mode.
+        val available = percent || s.metric == API_COST || s.amount(all).isFinite()
         if (all == null || !available) {
             val reason = when {
-                percent -> "Estimativa semanal indisponível"
                 all != null -> "Métrica não informada"
                 set.preview -> "Sem registros no ciclo"
                 else -> "Sem registros"
             }
             list.addView(a.label(reason, 15, a.muted), -1, -2)
         } else {
-            if (percent && !s.shares) {
-                list.addView(a.label("Ainda sem estimativas para este período.", 14, a.muted), -1, -2)
-            } else if (percent && !all.displayShare.isFinite()) list.addView(a.label("Estimativas parciais", 14, a.muted), -1, -2)
+            if (percent && !all.waiting && (!s.shares || !all.displayShare.isFinite())) {
+                val note = if (!s.shares) "Ainda sem estimativas para este período." else "Estimativas parciais"
+                list.addView(a.label(note, 14, a.muted), -1, -2)
+            }
             if (s.metric == API_COST && !all.usd.isFinite()) list.addView(a.label("— Sem preço ou dados suficientes", 14, a.muted), -1, -2)
-            if (s.partial(all)) list.addView(a.label("* Soma parcial", 14, a.muted), -1, -2)
             render(a, list, set, s, 0, list.childCount)
             if (!set.preview) {
                 list.addView(link(a, "Totais do período   ›") {
                     TotalsSheet(a, set, all, s.metric, s.shares).show()
-                }, -1, -2)
+                }.apply { contentDescription = "Totais do período" }, -1, -2)
             }
         }
         return all != null && available
@@ -790,7 +796,6 @@ object ActivityRows {
                 s.metric == WEEKLY && !s.shares -> "Estimativa de 5 h indisponível"
                 s.metric == WEEKLY && !total.pp.isFinite() -> "Estimativas parciais"
                 s.metric == API_COST && !total.usd.isFinite() -> "— Sem preço ou dados suficientes"
-                s.partial(total) -> "* Soma parcial"
                 !s.amount(total).isFinite() -> "Métrica não informada"
                 else -> null
             }
@@ -875,25 +880,16 @@ object ActivityRows {
         val item = a.box(false)
         item.tag = if (set.shortWindow) "short-row" else "usage-row"
         item.isScreenReaderFocusable = true
+        SessionViews.action(item)
         val main = row.title(a, set)
         val amount = s.value(a, row, true)
-        val title = PaceUI.weight(a.label(main, 16, a.fg), 500)
+        val title = PaceUI.weight(a.label(main, 16, a.fg), 450)
         val number = PaceUI.weight(a.label(amount, 16, a.accent), 620)
         title.tag = "usage-title"
+        title.breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED
         number.tag = "usage-value"
-        number.gravity = Gravity.END or Gravity.CENTER_VERTICAL
         number.contentDescription = s.description(a, row)
-        val stacked = a.large() || number.paint.measureText(amount) > a.dp(a.width() * .35f)
-        if (stacked) {
-            item.addView(title, -1, -2)
-            item.addView(number, -1, -2)
-        } else {
-            val line = a.box(true)
-            a.flex(line, title)
-            number.setPadding(a.dp(12), 0, 0, 0)
-            line.addView(number)
-            item.addView(line, -1, -2)
-        }
+        item.addView(SessionViews.rankLine(a, title, number), -1, -2)
         if (set.filter == 0 || set.filter == 2) {
             val index = (set.fallbackCounts[main] ?: 0) + 1
             set.fallbackCounts[main] = index
@@ -903,7 +899,7 @@ object ActivityRows {
             }
         }
         a.touch(item, Color.TRANSPARENT, 12) { SessionSheet.show(a, set, row, s.metric) }
-        item.setPadding(0, a.dp(8), 0, a.dp(8))
+        item.setPadding(0, a.dp(6), 0, a.dp(6))
         return item
     }
 

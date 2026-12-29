@@ -162,9 +162,6 @@ internal class SessionUsage @JvmOverloads constructor(
             SessionSheet.validShare(c.getDouble(7), 1, c.getString(8))
     }
 
-    fun intervalConfidence(c: Cursor) = ActivityRows.confidenceLabel(set.confidence,
-        set.confidence && !c.isNull(c.getColumnIndexOrThrow("weekly_hint")))
-
     // Describe what the meter actually shows around this interval. A missing
     // share alone, a long silence or a correction does not prove a renewal.
     fun missingWeekly(c: Cursor): String {

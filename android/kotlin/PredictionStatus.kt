@@ -28,51 +28,61 @@ internal class PredictionStatus private constructor(private val a: Main) {
     }
 
     private fun row(title: String, method: String, at: Long?, now: Long) {
-        val left = label(title, 16, 580)
-        val right = label(at?.let { duration(it - now) } ?: "Sem prazo", 16, 600, if (at == null) a.muted else a.accent)
-        val date = at?.let { a.date(it, "d MMM, HH:mm") } ?: ""
-        val text = a.label(method, 14, a.muted)
-        val stamp = a.label(date, 14, a.muted)
-        val pair = SessionViews.pair(a, left, right)
-        val footer = SessionViews.pair(a, text, stamp)
-        gap(8)
-        body.addView(pair, -1, -2)
-        body.addView(footer, -1, -2)
-        gap(8)
-        rule()
+        val time = at?.let { duration(it - now) }
+        val sourceOnly = method == "Histórico pessoal" || method == "Dias semelhantes"
+        val value = time ?: if (sourceOnly) "Sem prazo" else method
+        gap(6)
+        body.addView(SessionViews.pair(a, label(title, 16, 570),
+            label(value, 15, 550, if (time == null) a.muted else a.accent)), -1, -2)
+        if (at != null) {
+            body.addView(SessionViews.pair(a, a.label(method, 14, a.muted),
+                a.label(a.date(at, "d MMM, HH:mm"), 14, a.muted)), -1, -2)
+        } else if (sourceOnly) body.addView(a.label(method, 14, a.muted), -1, -2)
     }
 
     private fun render(window: ForecastReadiness.Window, now: Long) {
+        if (body.childCount > 0) { gap(8); rule() }
         gap(12)
-        val card = a.box(false)
-        card.background = a.shape(a.soft, 23)
-        card.setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(12))
+        body.addView(label(window.title, 19, 650).apply { isAccessibilityHeading = true }, -1, -2)
         val active = window.active.isNotEmpty()
-        card.addView(SessionViews.pair(a, label(window.title, 16, 600),
-            label(if (active) "Ativas" else "", 15, 550)), -1, -2)
+        val issue = window.origin.contains("indisponível")
         if (active) {
-            val value = window.active.joinToString(" · ")
-            card.addView(label(value, if (value.length > 18 || a.large()) 21 else 27, 650), -1, -2)
+            body.addView(SessionViews.pair(a, label("Ativas", 15, 500, a.muted),
+                label(window.active.joinToString(" · "), 17, 600).apply {
+                    breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED
+                }), -1, -2)
         }
-        card.addView(label(window.origin, if (active) 14 else 17, 500), -1, -2)
-        body.addView(card, -1, -2)
+        if (issue || !active && window.pending.isEmpty()) {
+            body.addView(a.label(window.origin, 15, a.muted), -1, -2)
+        }
         if (window.pending.isNotEmpty()) {
-            gap(15)
-            body.addView(label("Início mais cedo", 17, 640).apply { isAccessibilityHeading = true }, -1, -2)
-            val groups = window.pending.groupBy { it.time to it.reason }
-            for ((key, slots) in groups.entries.sortedBy { it.key.first ?: Long.MAX_VALUE }) {
-                row(slots.joinToString(" · ") { it.label }, key.second, key.first, now)
+            gap(10)
+            body.addView(label("Espera mínima", 15, 550, a.muted).apply { isAccessibilityHeading = true }, -1, -2)
+            // Equal availability does not change horizon order. Only merge neighbours.
+            var i = 0
+            while (i < window.pending.size) {
+                val slot = window.pending[i]
+                var end = i + 1
+                while (end < window.pending.size && window.pending[end].time == slot.time &&
+                    window.pending[end].reason == slot.reason) end++
+                val title = window.pending.subList(i, end).joinToString(" · ") { it.label }
+                row(title, slot.reason, slot.time, now)
+                i = end
             }
         }
         if (window.history.isEmpty()) return
-        if (window.pending.isEmpty()) { gap(14); rule() }
+        gap(6)
         val toggle = a.box(true)
         val title = if (window.title == "Semana") "Histórico semanal" else "Histórico de 5 h"
         a.flex(toggle, label(title, 16, 590, a.accent))
         val fold = SessionViews.Fold(a)
         toggle.addView(fold, a.dp(24), a.dp(24))
         val details = a.box(false)
-        for ((key, value) in window.history) {
+        val history = buildList {
+            if (active && !issue && window.origin.isNotBlank()) add("Fonte" to window.origin)
+            addAll(window.history)
+        }
+        for ((key, value) in history) {
             val pair = SessionViews.pair(a, a.label(key, 15, a.muted), label(value, 15, 570))
             pair.minimumHeight = a.dp(38)
             details.addView(pair, -1, -2)
@@ -104,7 +114,7 @@ internal class PredictionStatus private constructor(private val a: Main) {
         PaceUI.sheet(a, "Previsões", body)
         val dialog = a.dialog ?: return
         (body.parent as? ScrollView)?.let {
-            it.setPadding(0, 0, it.verticalScrollbarWidth + a.dp(2), 0)
+            it.setPadding(0, 0, it.verticalScrollbarWidth + a.dp(6), 0)
         }
         fun refresh() {
             if (session != a.epoch || !a.open || dialog !== a.dialog || !dialog.isShowing) return

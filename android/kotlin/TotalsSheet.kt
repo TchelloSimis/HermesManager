@@ -34,7 +34,7 @@ internal class TotalsSheet(
     private fun partial(i: Int) = known(i) && !complete(i)
     private fun key(i: Int) = when (i) {
         API_COST -> ApiCost.LABEL
-        WEEKLY -> "Uso semanal estimado"
+        WEEKLY -> if (set.shortWindow) "Uso de 5 h estimado" else "Uso semanal estimado"
         else -> ActivityRows.METRICS[i]
     }
     private fun available(i: Int) = when (i) {
@@ -79,9 +79,6 @@ internal class TotalsSheet(
         if (!set.events) {
             if (listOf(INPUT, READ, WRITE).any(::known)) section(true)
             if (known(OUTPUT) || known(REASON)) section(false)
-            if (values.indices.any(::partial)) {
-                body.addView(a.label("* Soma parcial", 14, a.muted), -1, -2)
-            }
         }
         PaceUI.sheet(a, "Totais do período", body, period())
         (body.parent as? ScrollView)?.scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
@@ -98,8 +95,12 @@ internal class TotalsSheet(
         facts.removeAllViews()
         facts.setPadding(0, 0, 0, 0)
         val limited = metric == WEEKLY && subtotal
-        val caption = if (limited) "${key(metric)} · subtotal" else key(metric)
-        val amount = value(metric)
+        val caption = key(metric)
+        val amount = when {
+            limited -> ActivityRows.weekly(a, row.displayShare)
+            metric in CALLS..REASON && partial(metric) -> count(values[metric])
+            else -> value(metric)
+        }
         val card = a.box(false)
         val line = a.box(true)
         a.flex(line, label(caption, 15, 550))
@@ -112,20 +113,21 @@ internal class TotalsSheet(
             big.text = SpannableString(amount).apply { setSpan(RelativeSizeSpan(.67f), 0, 3, 0) }
         }
         big.setAutoSizeTextTypeUniformWithConfiguration(12, size, 1, TypedValue.COMPLEX_UNIT_SP)
-        big.maxLines = if (limited || metric == WEEKLY && row.confidence) 2 else 1
+        big.maxLines = 1
         card.addView(big, -1, -2)
         card.tag = "totals-metric"
         val pad = a.dp(if (a.narrow()) 14 else 18)
         card.setPadding(pad, a.dp(12), pad, a.dp(12))
         hero.addView(card, -1, -2)
-        val missing = !available(metric)
         val note = when {
-            !missing -> ""
-            limited -> "Estimativa completa indisponível"
+            limited -> row.weeklyCoverage().ifEmpty { row.shareCoverage(a) }
+            metric in CALLS..REASON && partial(metric) -> "${count(row.known[metric])} de ${count(row.n)} intervalos"
+            available(metric) -> ""
             metric == API_COST -> "Sem preço ou dados suficientes"
-            else -> "Estimativa indisponível"
+            metric == WEEKLY -> if (row.waiting) "Aguarda leitura" else "Estimativa indisponível"
+            else -> "Sem dados"
         }
-        if (missing) card.addView(a.label(note, 14, a.fg), -1, -2)
+        if (note.isNotEmpty()) card.addView(a.label(note, 14, a.fg), -1, -2)
         if (!set.events) {
             for (i in intArrayOf(WEEKLY, API_COST, INPUT, OUTPUT, READ, WRITE, REASON, CALLS)) {
                 if (i == metric || (i != initial && !available(i) && !(i == WEEKLY && subtotal))) continue
@@ -150,11 +152,8 @@ internal class TotalsSheet(
         }
         val arrow = SessionViews.Fold(a)
         line.addView(arrow, a.dp(24), a.dp(24))
-        val spoken = when {
-            limited -> "$amount. $note"
-            missing -> note
-            else -> amount
-        }
+        val spoken = listOf(amount.takeUnless { it == "—" }.orEmpty(), note)
+            .filter { it.isNotEmpty() }.joinToString(". ")
         card.contentDescription = "$caption: $spoken. Alterar métrica"
         card.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         SessionViews.action(card)
@@ -215,7 +214,6 @@ internal class TotalsSheet(
         val amount = when {
             !input -> value(OUTPUT)
             total != null -> String.format(Main.PT, "%,d", total)
-            partial(INPUT) || partial(WRITE) -> "—*"
             else -> "—"
         }
         val denominator = total?.takeIf { complete(part) && values[part].toBigInteger() <= it }

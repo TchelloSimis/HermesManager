@@ -122,9 +122,7 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
                     ensureActive()
                     // The only dispatch; neither collection nor resumption can invoke it again.
                     var page = s.call(if (file != null) "sync" else op, key, null)
-                    var parts = 1
                     while (!gateway && page.optBoolean("more")) {
-                        publish(session, visible, Loading("Sincronizando · ${++parts}", false))
                         ensureActive()
                         page = s.call("sync", "", null)
                     }
@@ -136,7 +134,7 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Store.UnconfirmedReader) {
-                note = "Falha na sincronização. Confira o vínculo e a versão da ponte."
+                note = "Confira o vínculo e a versão da ponte."
             } catch (_: Store.NeedsUnlock) {
                 note = "Desbloqueie o celular e tente novamente."
             } catch (e: Store.Incomplete) {
@@ -144,7 +142,7 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
                 note = if (e.pending) "Coleta em andamento" else "Coleta incompleta"
             } catch (e: Exception) {
                 note = when {
-                    e is android.database.SQLException -> "Falha no banco de dados do celular. Sincronização não concluída."
+                    e is android.database.SQLException -> "Não foi possível salvar os dados no celular."
                     e is SecurityException -> "Acesso recusado. Confira o vínculo e o relógio."
                     file != null && !s.pref.contains("url") -> "Não foi possível vincular. Verifique o convite e a conexão."
                     else -> "Sem conexão com o computador"

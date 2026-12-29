@@ -137,7 +137,11 @@ final class ChartChecks {
         c=new ChartChecks(n,"activity-hours");long t=MIDNIGHT+18*3600+1800;
         c.tap(c.plot.position(t));settle();assertEquals(18,a.hour);
         c=new ChartChecks(n,"activity-hours");assertEquals(start,c.plot.getWindowStart());
-        assertTrue(c.plot.getStateDescription().toString().contains("18:00"));
+        String state=c.plot.getStateDescription().toString();
+        assertTrue(state,state.contains("18:00–19:00"));
+        String unit=((Explore)c.plot).activity.unit;
+        assertTrue(state,state.indexOf(unit)>=0 && state.indexOf(unit)==state.lastIndexOf(unit));
+        assertTrue(a.body.findViewWithTag("hour-reading").getContentDescription().toString().contains("Limpar filtro de hora"));
         n.write(a.dock,"hour-zoom");
         c.tap(c.plot.position(t));settle();assertEquals(-1,a.hour);
         c=new ChartChecks(n,"activity-hours");c.twice();assertEquals(86400,c.span());assertEquals(-1,a.hour);

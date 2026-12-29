@@ -78,10 +78,6 @@ internal object Palettes {
             row.addView(sample(a, i, false), a.dp(if (a.large()) 42 else 52), a.dp(if (a.large()) 20 else 24))
             PaceUI.gap(a, row, if (a.large()) 9 else 12)
             a.flex(row, PaceUI.weight(a.label(name(i), 16, a.fg), if (selected) 620 else 480))
-            if (selected) {
-                PaceUI.gap(a, row, 8)
-                row.addView(a.label("✓", 18, a.accent))
-            }
             for (j in 0 until row.childCount) row.getChildAt(j).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             SessionViews.action(row)
             a.touch(row, if (selected) a.tint else Color.TRANSPARENT, 17) {

@@ -14,7 +14,7 @@ Em **Plano**, acompanhe o saldo semanal. A janela de 5 horas aparece quando o pr
 
 Toque na previsão semanal para ver quanto deve restar no horário indicado. A barra mostra o saldo da última leitura e marca o ideal para aquela hora. Em **Detalhes**, consulte a amostra, o erro médio por prazo e a última comparação entre previsão e leitura, quando disponíveis.
 
-A aba **Atividade** reúne todas as origens. No [calendário](docs/RELEASE.md), o tom mais intenso marca o maior consumo diário das 13 semanas exibidas. A legenda mostra esse valor. Dias parciais têm contorno pontilhado. Uma renovação entre leituras regulares tem indicação própria. Se faltar a leitura de fechamento do ciclo anterior, o valor do dia indica o mínimo observado. Sem leituras do plano, as cores comparam a quantidade de intervalos de atividade por dia.
+A aba **Atividade** reúne todas as origens. No [calendário](docs/RELEASE.md), o tom mais intenso marca o maior consumo diário das 13 semanas exibidas. A legenda mostra esse valor. O contorno pontilhado indica uma lacuna na coleta, não uma renovação entre leituras regulares. Quando o consumo pode ter sido maior que o observado, o valor do dia vem com “≥” (pelo menos). Sem leituras do plano, as cores comparam a quantidade de intervalos de atividade por dia.
 
 Escolha um dia e toque na barra de uma hora para investigar um pico. Abra uma conversa para ver quanto coube a cada participante e quais modelos ele usou.
 
@@ -24,14 +24,14 @@ A entrada total soma os tokens sem cache, os lidos e os gravados em cache. A pri
 
 ### Como as conversas são ordenadas
 
-No modo **Automático**, o app usa o [percentual estimado do plano](docs/ATTRIBUTION.md) quando há estimativas para toda a lista. Caso contrário, compara [quanto os mesmos tokens custariam via API](docs/API_COST.md). Se faltar preço ou algum contador necessário, a prioridade passa para os tokens de saída.
+No modo **Automático**, o app prioriza o [percentual estimado do plano](docs/ATTRIBUTION.md) quando há cobertura completa ou uma estimativa semanal antecipada. Nos demais casos, compara [quanto os mesmos tokens custariam via API](docs/API_COST.md). Se faltar preço ou algum contador necessário, a prioridade passa para os tokens de saída.
 
 Toque no nome da métrica para mudar a ordem. A lista de 5 horas e a aba Atividade guardam escolhas separadas.
 
 ### Ajustes
 
 - **Previsões** mostra os prazos já calculados e quando os demais podem começar, se a coleta continuar sem interrupções. Na semana, o Chronos-3 Mini calcula o consumo acumulado de hora em hora até a renovação. A [previsão](docs/FORECASTS.md) combina esses resultados com seu histórico quando há dias comparáveis. Os pesos se ajustam conforme o erro de cada método em cada prazo.
-- **Uso do plano** mostra o consumo medido e as [estimativas](docs/ATTRIBUTION.md) de conversas e rotinas em listas separadas. **Sem atribuição** é o que resta do uso medido depois de descontar as estimativas completas de cada lista. A aba **Calibração** mostra o progresso e o que impede uma estimativa, inclusive quando várias tarefas coincidem. Em **Atividade**, a lista, o detalhe, os modelos e os subagentes mostram a parte conhecida da estimativa semanal. Com a Pace 1.5.12, o app mostra estimativas **provisórias** a partir dos tokens e do histórico, inclusive antes da próxima leitura. Se ainda houver registros sem valor, o subtotal indica a cobertura: **até HH:mm** se só falta a próxima leitura ou **parcial** se há lacunas anteriores. Uma renovação de 100% para 0% com leituras próximas não deixa a hora incompleta no calendário.
+- **Uso do plano** mostra o consumo medido e as [estimativas por conversa e rotina](docs/ATTRIBUTION.md). Os valores podem mudar depois de uma sincronização. A estimativa de uma conversa não é descontada outra vez do saldo do plano.
 - **Chronos-3 Mini** executa um teste local do modelo e mostra o tempo de processamento.
 - Escolha **Sistema**, **Claro** ou **Escuro** e uma das oito opções de cor. A engrenagem sinaliza novas [versões do aplicativo](docs/UPDATES.md). Você pode desligar a busca automática em **Atualizações**.
 

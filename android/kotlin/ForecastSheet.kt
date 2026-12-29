@@ -55,6 +55,7 @@ internal class ForecastSheet(private val a: Main) {
         // Keep the rightmost percent sign clear of the scroll thumb at large font scales.
         val scroll = body.parent as ScrollView
         scroll.scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
+        body.setPadding(0, 0, a.dp(6), 0)
         PaceUI.deadlines(a, body, listOf(a.planDeadline(), p.reset).filter { it > opened }) {
             val expanded = details.isShown
             val y = scroll.scrollY
@@ -87,22 +88,27 @@ internal class ForecastSheet(private val a: Main) {
             }
             if (f.riskAt > 0 && f.riskAt != f.centralAt) {
                 pair(body, "Fim com uso alto", Screen.depletionTime(a, f.riskAt))
-                gap(body, 6)
             }
             // The final available interval need not reach the renewal.
             val end = future.lastKey()
             summary(target(end), Screen.interval(a, future.getValue(end)))
-            if (f.hourly) pair(details, "Previsões do modelo", "Hora a hora")
-            if (f.initialBlend) pair(details, "Peso do histórico inicial", "25%")
-            if (f.earlyShape) pair(details, "Entre previsões", "Ritmo inicial · 15 min")
             if (f.provisional) {
-                pair(details, "Amostra", f.basis.removePrefix("Provisória · "))
+                pair(details, "Ritmo recente", f.basis.removePrefix("Provisória · "))
                 if (a.engine.contains("indisponível")) details.addView(a.label("Chronos-3 Mini indisponível", 15, a.muted))
             } else {
                 if (f.sources.isNotEmpty()) pair(details, "Fonte", a.engine)
-                details.addView(a.label(f.basis, 15, a.muted), -1, -2)
+                val basis = f.basis.removeSuffix(" · faixa experimental")
+                if (basis.isNotBlank() && basis != "Faixa experimental" && basis != a.engine) {
+                    details.addView(a.label(basis, 15, a.muted), -1, -2)
+                }
             }
-            val leads = if (f.hourly) Projection.scoredHours() else a.horizons
+            if (f.hourly) pair(details, "Previsões", "Hora a hora")
+            if (f.earlyShape) pair(details, "Ritmo inicial", "A cada 15 min")
+            val leads = when {
+                f.hourly -> Projection.scoredHours()
+                f.provisional -> intArrayOf(1, 3, 6)
+                else -> a.horizons
+            }
             val earlier = Screen.checkpoints(p.t, leads, future).headSet(end)
             if (earlier.isNotEmpty()) {
                 heading("Outros horários")
@@ -115,23 +121,6 @@ internal class ForecastSheet(private val a: Main) {
         if (f != null && future.isEmpty() && a.engine.contains("indisponível")) {
             body.addView(a.label("Chronos-3 Mini indisponível", 15, a.muted))
         }
-        if (f != null && f.calibration.isNotEmpty()) {
-            heading("Ajuste da faixa")
-            for ((h, rule) in f.calibration) {
-                val state = if (rule.active) "${rule.covered} de ${rule.held} na faixa de teste"
-                    else "${rule.count} comparações · sem ajuste"
-                pair(details, "$h h", state)
-            }
-        }
-        if (f != null && f.weights.isNotEmpty()) {
-            heading("Peso do Chronos-3 Mini")
-            for ((h, weight) in f.weights) {
-                val label = if (h == 0) "Renovação" else "$h h"
-                val count = if (weight.count == 1) "1 comparação" else "${weight.count} comparações"
-                pair(details, label, "${a.percent(100 * weight.mini)} · $count")
-            }
-        }
-        if (stale) body.addView(a.label("Última leitura", 15, a.muted), -1, -2)
         balance()
         if (Screen.hasWeek(p) && p.reset > a.now()) pair(body, "Renovação estimada", dated(p.reset))
         else pair(body, "Renovação", "Não confirmada")
@@ -140,6 +129,7 @@ internal class ForecastSheet(private val a: Main) {
             pair(details, "Habitual às ${time(p.t)}", a.percent(it))
         }
         accuracy()
+        if (f != null) modelDetails(f)
         if (details.childCount != 0) disclosure(expanded)
         if (stale) {
             gap(body, 12)
@@ -151,8 +141,34 @@ internal class ForecastSheet(private val a: Main) {
         return title
     }
 
+    private fun comparisons(count: Int) = if (count == 1) "1 comparação" else "$count comparações"
+
+    private fun modelDetails(f: Projection) {
+        // Keep samples separate from the measured errors and the current balance.
+        for (adjusted in listOf(true, false)) {
+            val rules = f.calibration.filterValues { it.active == adjusted && it.count > 0 }
+            if (rules.isEmpty()) continue
+            heading(if (adjusted) "Testes na faixa ajustada" else "Faixas sem ajuste")
+            for ((h, rule) in rules.toSortedMap()) {
+                val result = if (adjusted) "${rule.covered} de ${rule.held}" else comparisons(rule.count)
+                pair(details, "$h h", result)
+            }
+        }
+        if (f.initialBlend) {
+            gap(details, 12)
+            pair(details, "Peso do histórico inicial", "25%")
+        }
+        if (f.weights.isNotEmpty()) {
+            heading("Peso do Chronos-3 Mini")
+            for ((h, weight) in f.weights.entries.sortedBy { if (it.key == 0) Int.MAX_VALUE else it.key }) {
+                val label = if (h == 0) "Renovação" else "$h h"
+                pair(details, label, "${a.percent(100 * weight.mini)} · ${comparisons(weight.count)}")
+            }
+        }
+    }
+
     private fun summary(whenText: String, range: String) {
-        gap(body, 10)
+        if (body.childCount > 0) gap(body, 10)
         val block = a.box(false)
         block.background = a.shape(a.soft, 24)
         val pad = a.dp(if (a.narrow()) 14 else 20)
@@ -295,25 +311,26 @@ internal class ForecastSheet(private val a: Main) {
             val group = stats.entries.filter { it.key % 2 == kind }
             if (group.isEmpty()) continue
             heading(if (kind == 1) "Erro médio inicial" else "Erro médio")
-            for (entries in group.chunked(if (a.large()) 1 else 2)) {
-                val row = a.box(true)
-                for ((key, bucket) in entries) {
-                    val hours = key / 2
-                    val count = bucket.count
-                    val cell = a.box(false)
-                    if (row.childCount != 0) {
-                        row.addView(View(a).apply { setBackgroundColor(a.track) }, a.dp(1), -1)
-                        cell.setPadding(a.dp(14), 0, 0, 0)
-                    }
-                    val duration = if (hours == 1) "Em 1 hora" else "Em $hours horas"
-                    val cases = if (count == 1) "1 comparação" else "$count comparações"
-                    cell.addView(a.label(duration, 14, a.muted), -1, -2)
-                    cell.addView(PaceUI.weight(a.label("${a.fmt(bucket.error / count)} p.p.", 20, a.fg), 650), -1, -2)
-                    cell.addView(a.label(cases, 14, a.muted), -1, -2)
-                    a.flex(row, cell)
+            for ((key, bucket) in group) {
+                val hours = key / 2
+                val duration = if (hours == 1) "Em 1 hora" else "Em $hours horas"
+                val value = "${a.fmt(bucket.error / bucket.count)} p.p."
+                val inline = !a.large() && !a.narrow()
+                val row = a.box(inline).apply { isScreenReaderFocusable = true }
+                val result = SessionViews.pair(a, a.label(duration, 15, a.muted),
+                    PaceUI.weight(a.label(value, 17, a.fg), 630))
+                result.isScreenReaderFocusable = false
+                val cases = a.label(comparisons(bucket.count), 14, a.muted)
+                cases.gravity = Gravity.END
+                if (inline) {
+                    a.flex(row, result)
+                    cases.setPadding(a.dp(14), 0, 0, 0)
+                    row.addView(cases, -2, -2)
+                } else {
+                    row.addView(result, -1, -2)
+                    row.addView(cases, -1, -2)
                 }
                 details.addView(row, -1, -2)
-                gap(details, 4)
             }
         }
         heading(dated(latest))

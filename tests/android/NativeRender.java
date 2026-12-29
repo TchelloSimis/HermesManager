@@ -211,7 +211,7 @@ public class NativeRender {
             .put("work_count",2).put("uptime",97800);
         a.gatewayResult(true,reply,"",a.epoch);settle();
         TextView note=a.body.findViewWithTag("bridge-update");assertNotNull(note);exposed(note);
-        assertEquals("Sua ponte não informa a versão. A mais atual é 1.4.1. Peça ao Hermes para atualizá-la.",note.getText().toString());
+        assertEquals("Ponte sem versão informada. Disponível: 1.4.1. Atualize pelo Hermes.",note.getText().toString());
         assertFalse(note.isClickable());
         for(Object version:new Object[]{JSONObject.NULL,"nightly","1.4.1","1.5.0",5}) {
             a.gatewayResult(true,reply.put("bridge_version",version),"",a.epoch);settle();
@@ -219,7 +219,7 @@ public class NativeRender {
         }
         a.gatewayResult(true,reply.put("bridge_version","1.1.0"),"",a.epoch);settle();
         note=a.body.findViewWithTag("bridge-update");assertNotNull(note);exposed(note);
-        assertEquals("Sua versão da ponte é 1.1.0 e a mais atual é 1.4.1. Peça ao Hermes para atualizá-la.",note.getText().toString());
+        assertEquals("Ponte 1.1.0 · 1.4.1 disponível. Atualize pelo Hermes.",note.getText().toString());
         frame("bridge-update");
         a.gatewayResult(false,null,"",a.epoch);settle();assertNull(a.body.findViewWithTag("bridge-update"));
         android.content.SharedPreferences p=Releases.prefs(a);
@@ -227,9 +227,9 @@ public class NativeRender {
             p.edit().putString("source",Releases.slug(a)).putLong("at",NOW).putString("bridge","1.5.0").commit();
             a.gatewayResult(true,reply.put("bridge_version","1.4.1"),"",a.epoch);settle();
             note=a.body.findViewWithTag("bridge-update");assertNotNull(note);
-            assertEquals("Sua versão da ponte é 1.4.1 e a mais atual é 1.5.0. Peça ao Hermes para atualizá-la.",note.getText().toString());
+            assertEquals("Ponte 1.4.1 · 1.5.0 disponível. Atualize pelo Hermes.",note.getText().toString());
             a.gatewayResult(true,reply.put("bridge_version","v1.1.0"),"",a.epoch);settle();
-            assertEquals("Sua versão da ponte é 1.1.0 e a mais atual é 1.5.0. Peça ao Hermes para atualizá-la.",Releases.bridgeNotice(a));
+            assertEquals("Ponte 1.1.0 · 1.5.0 disponível. Atualize pelo Hermes.",Releases.bridgeNotice(a));
             a.gatewayResult(true,reply.put("bridge_version","1.4.1"),"",a.epoch);settle();
             p.edit().putLong("at",NOW-86400).commit();assertFalse(Releases.bridgeOutdated(a));
         } finally {p.edit().clear().commit();}
@@ -621,12 +621,14 @@ public class NativeRender {
             if(scenario==0)assertEquals(1.,day.total,0.);
         }
     }
-    private void checkSubtotal(String expected) {
+    private void checkSubtotal(String expected, String coverage) {
         click("Totais do período   ›");View body=a.dialog.findViewById(android.R.id.content);
         TextView amount=body.findViewWithTag("totals-amount");
-        assertEquals(expected,amount.getText().toString());
-        assertTrue(sheetText(body).contains("Estimativa completa indisponível"));
-        assertTrue(body.findViewWithTag("totals-metric").getContentDescription().toString().contains(expected));
+        String value=expected.split(" ",2)[0];
+        assertEquals(value,amount.getText().toString());
+        assertTrue(sheetText(body),sheetText(body).contains(coverage));
+        String spoken=body.findViewWithTag("totals-metric").getContentDescription().toString();
+        assertTrue(spoken,spoken.contains(value) && spoken.contains(coverage));
         assertFalse(sheetText(body).contains("Por chamada"));
         a.dialog.dismiss();settle();
     }
@@ -649,8 +651,8 @@ public class NativeRender {
         assertEquals(subtotal,((TextView)a.dialog.findViewById(android.R.id.content).findViewWithTag("session-amount")).getText().toString());
         a.dialog.dismiss();settle();
         assertEquals(subtotal,((TextView)a.body.findViewWithTag("usage-total")).getText().toString());
-        checkSubtotal(subtotal);
-        a.hour=18;ActivityChecks.refresh(a,ActivityRows.WEEKLY);checkSubtotal(subtotal);
+        checkSubtotal(subtotal,"1 de 3 intervalos");
+        a.hour=18;ActivityChecks.refresh(a,ActivityRows.WEEKLY);checkSubtotal(subtotal,"1 de 3 intervalos");
         a.hour=-1;
         assertTrue(Double.isNaN(new ActivityRows.Selection(a,MIDNIGHT,NOW,false).total.pp));
         a.p.t=MIDNIGHT+19*3600;
@@ -659,7 +661,7 @@ public class NativeRender {
         String pending=subtotal.replace(" parcial"," até "+a.date(a.p.t,"HH:mm"));
         assertEquals(pending,((TextView)a.body.findViewWithTag("usage-value")).getText().toString());
         assertEquals(pending,((TextView)a.body.findViewWithTag("usage-total")).getText().toString());
-        checkSubtotal(pending);
+        checkSubtotal(pending,"até "+a.date(a.p.t,"HH:mm"));
         a.body.findViewWithTag("usage-row").performClick();settle();
         assertEquals(pending,((TextView)a.dialog.findViewById(android.R.id.content).findViewWithTag("session-amount")).getText().toString());
         a.dialog.dismiss();settle();
@@ -667,7 +669,7 @@ public class NativeRender {
         ActivityChecks.refresh(a,ActivityRows.WEEKLY);
         assertEquals(subtotal,((TextView)a.body.findViewWithTag("usage-value")).getText().toString());
         a.s.db.execSQL("UPDATE ledger SET pp=0 WHERE task='principal'");
-        ActivityChecks.refresh(a,ActivityRows.WEEKLY);checkSubtotal(ActivityRows.weekly(a,0)+" parcial");
+        ActivityChecks.refresh(a,ActivityRows.WEEKLY);checkSubtotal(ActivityRows.weekly(a,0),"1 de 3 intervalos · 1 pendente");
         a.s.db.execSQL("UPDATE ledger SET pp=NULL");
         ActivityChecks.refresh(a,ActivityRows.WEEKLY);
         assertNotNull(a.body.findViewWithTag("usage-row"));assertNull(a.body.findViewWithTag("activity-hours"));
@@ -800,18 +802,31 @@ public class NativeRender {
             TreeMap<Long,Double> history=new TreeMap<>();history.put(NOW-300,100.0);history.put(NOW,96.0);
             a.five=new FiveHour.Result(NOW,brief,96,false,"",history,new TreeMap<>(),Collections.emptySet());
             PlanUse.show(a);View body=a.dialog.findViewById(android.R.id.content);
-            press(body.findViewWithTag("plan-calibration"));
+            assertNull(body.findViewWithTag("plan-details"));
+            assertTrue(body.findViewWithTag("plan-week").isSelected());
+            settle();
+            assertTrue(body.findViewWithTag("plan-short").getHeight() >= a.dp(48));
             if(shortFirst)press(body.findViewWithTag("plan-short"));
+            assertEquals(shortFirst?"4%":"11%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
             a.displayTime=NOW+3;org.robolectric.shadows.ShadowLooper.idleMainLooper(3100,java.util.concurrent.TimeUnit.MILLISECONDS);
             assertNull(body.findViewWithTag("plan-short"));assertNull(body.findViewWithTag("plan-week"));
-            assertTrue(body.findViewWithTag("plan-calibration").isSelected());
+            assertNull(body.findViewWithTag("plan-calibration"));
             assertTrue(sheetText(body),sheetText(body).contains(shortFirst?"Exibindo a semana":"Exibindo as 5 h"));
-            press(body.findViewWithTag("plan-conversations"));
+
             assertEquals(shortFirst?"11%":"4%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
             a.displayTime=NOW+6;org.robolectric.shadows.ShadowLooper.idleMainLooper(3100,java.util.concurrent.TimeUnit.MILLISECONDS);
             assertTrue(sheetText(body).contains("Sem leitura atual"));assertNull(body.findViewWithTag("plan-observed"));
             assertEquals(attempts,a.refreshes);a.dialog.dismiss();settle();
         }
+        a.displayTime=NOW;a.go(3);settle();click("Uso do plano");
+        View original=a.dialog.findViewById(android.R.id.content);
+        press(original.findViewWithTag("plan-short"));
+        rotateFixture();assertEquals(3,a.page);assertFalse(original.isAttachedToWindow());
+        if(a.dialog==null)click("Uso do plano");
+        View reopened=a.dialog.findViewById(android.R.id.content);
+        assertNotSame(original,reopened);assertNotNull(reopened.findViewWithTag("plan-use"));
+        assertNull(reopened.findViewWithTag("plan-calibration"));
+        press(find(reopened,"Fechar"));assertNull(a.dialog);
     }
     @Test public void shortDestination() throws Exception {
         start("390shortday",false,false);
@@ -938,8 +953,8 @@ public class NativeRender {
         store.incomplete=true;a.syncWorker();drainWorker();
         assertEquals("Coleta incompleta",a.message);assertEquals(2,store.syncs);
         assertEquals(NOW,store.pref.getLong("last_sync",0));assertFalse(store.pref.getBoolean("partial",true));
-        View computer=find(a.body,"Computador");assertTrue(sheetText(computer).contains("Última sincronização completa"));
-        assertTrue(sheetText(computer).contains(a.date(NOW,"dd/MM HH:mm")));
+        View computer=find(a.body,"Computador");assertTrue(sheetText(computer).contains("Sincronizado às"));
+        assertTrue(sheetText(computer).contains(a.date(NOW,"HH:mm")));
         assertTrue(sheetText(computer).contains(a.message));
         store.incomplete=false;a.syncWorker();drainWorker();assertTrue(a.message.isEmpty());assertEquals(3,store.syncs);
         assertFalse(sheetText(find(a.body,"Computador")).contains("Coleta incompleta"));
@@ -1086,12 +1101,12 @@ public class NativeRender {
             store.release.countDown();assertTrue(store.fiveStarted.await(5,java.util.concurrent.TimeUnit.SECONDS));settle();
             assertTrue(a.busy);assertSame(store.week,a.p);
             assertEquals("11%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
-            press(body.findViewWithTag("plan-calibration"));
+            assertNull(body.findViewWithTag("plan-details"));
         }finally{store.release.countDown();store.holdFive.countDown();}
         drainWorker();assertFalse(a.busy);assertSame(body,a.dialog.findViewById(android.R.id.content));
-        assertTrue(body.findViewWithTag("plan-calibration").isSelected());
+        assertTrue(body.findViewWithTag("plan-week").isSelected());
         press(body.findViewWithTag("plan-short"));assertTrue(body.findViewWithTag("plan-short").isSelected());
-        press(body.findViewWithTag("plan-conversations"));
+
         assertEquals("4%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
         store.brief=brief(7);a.syncWorker();drainWorker();assertEquals(NOW+7,a.five.reset);
         advancePlan(4,4);assertTrue(body.findViewWithTag("plan-short").isSelected());
@@ -1117,14 +1132,14 @@ public class NativeRender {
             click("Uso do plano");body=a.dialog.findViewById(android.R.id.content);
             press(body.findViewWithTag("plan-short"));assertTrue(body.findViewWithTag("plan-short").isSelected());
             assertEquals("4%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
-            press(body.findViewWithTag("plan-calibration"));
+            assertNull(body.findViewWithTag("plan-details"));
             store.release.countDown();assertTrue(store.fiveStarted.await(5,java.util.concurrent.TimeUnit.SECONDS));settle();
             assertTrue(a.busy);assertSame(store.week,a.p);assertNull(a.five);
-            assertNull(body.findViewWithTag("plan-short"));assertTrue(body.findViewWithTag("plan-calibration").isSelected());
+            assertNull(body.findViewWithTag("plan-short"));assertNull(body.findViewWithTag("plan-calibration"));
             assertTrue(sheetText(body),sheetText(body).contains("Atualizando as 5 h. Exibindo a semana."));
-            press(body.findViewWithTag("plan-conversations"));
+
             assertEquals("11%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
-            press(body.findViewWithTag("plan-calibration"));
+            assertTrue(sheetText(body).contains("Uso medido · semana"));
             if(reply==PlanReply.SHORT_EXPIRED){
                 advancePlan(5,5);assertTrue(a.busy);
                 assertTrue(sheetText(body),sheetText(body).contains("A janela de 5 h terminou. Exibindo a semana."));
@@ -1133,7 +1148,7 @@ public class NativeRender {
             if(weekExpires)a.displayTime=NOW+4;
         }finally{store.release.countDown();store.holdFive.countDown();}
         drainWorker();assertFalse(a.busy);assertSame(body,a.dialog.findViewById(android.R.id.content));
-        assertTrue(body.findViewWithTag("plan-calibration").isSelected());
+        assertNull(body.findViewWithTag("plan-calibration"));
         assertFalse(sheetText(body).contains("Atualizando as 5 h"));
         if(reply==PlanReply.SAME || weekExpires){
             if(weekExpires){
@@ -1142,12 +1157,12 @@ public class NativeRender {
                 assertTrue(body.findViewWithTag("plan-short").isSelected());assertFalse(body.findViewWithTag("plan-week").isSelected());
             }
             assertFalse(sheetText(body).contains("Exibindo a semana"));
-            press(body.findViewWithTag("plan-conversations"));
+
             assertEquals("4%",((TextView)body.findViewWithTag("plan-observed")).getText().toString());
         }else{
             assertNull(body.findViewWithTag("plan-short"));assertNull(body.findViewWithTag("plan-week"));
             assertTrue(sheetText(body).contains(missing?"Leitura de 5 h indisponível":"A janela de 5 h terminou"));
-            press(body.findViewWithTag("plan-conversations"));
+
         }
         if(weekExpires)advancePlan(5,1);
         else{

@@ -106,7 +106,11 @@ public class WeeklyCoverageTest {
     @Test public void pendingWorkCannotBlankTheWholeModelOrRoutine() {
         put(41,null,"");
         ActivityChecks.refresh(a,WEEKLY);
-        assertEquals("Aguarda leitura", ((TextView)a.body.findViewWithTag("usage-value")).getText().toString());
+        View pending = open("Aguarda leitura");
+        assertEquals("Aguarda leitura\n", words(pending.findViewWithTag("session-amount")));
+        assertFalse(words(pending).contains("Indisponível"));
+        assertNull(pending.findViewWithTag("session-gaps"));
+        a.dialog.dismiss(); settle();
         put(34,.5,"");
         a.s.db.execSQL("UPDATE ledger SET k='rotina'");
         for (int group : new int[]{3,2}) {
@@ -114,6 +118,13 @@ public class WeeklyCoverageTest {
             View sheet=open("0,5% até 18:40");
             assertEquals("0,5% até 18:40",((TextView)sheet.findViewWithTag("session-amount")).getText().toString());
             assertNull(sheet.findViewWithTag("session-gaps"));
+            a.dialog.dismiss(); settle();
+            press(find(a.body,"Totais do período"));
+            View totals = a.dialog.findViewById(android.R.id.content);
+            assertEquals("0,5%\n",words(totals.findViewWithTag("totals-amount")));
+            String spoken = totals.findViewWithTag("totals-metric").getContentDescription().toString();
+            assertTrue(spoken,spoken.contains("até 18:40"));
+            assertTrue(words(totals).contains("até 18:40"));
             a.dialog.dismiss(); settle();
         }
         a.group=3; put(37,null,"");

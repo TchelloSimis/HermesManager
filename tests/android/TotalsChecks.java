@@ -75,8 +75,11 @@ final class TotalsChecks {
             db.execSQL("UPDATE ledger SET model='outro',rd=NULL WHERE t=?",new Object[]{at+60});
             v=open(a,set,8,false);amount(v,"—");assertTrue(copy(v).contains("Sem preço"));
             assertNull(v.findViewWithTag("totals-input-bar"));assertNull(v.findViewWithTag("totals-output-bar"));
-            assertFalse(copy(v).contains("Por chamada"));assertTrue(copy(v).contains("* Soma parcial"));
-            tap(v,"input");assertTrue(copy(v).contains("98.000.000*"));n.write(v,"totals-partial");close(a);
+            assertFalse(copy(v).contains("Por chamada"));assertFalse(copy(v).contains("*"));
+            assertTrue(copy(v).contains("21.000 parcial"));
+            tap(v,"input");assertTrue(copy(v).contains("98.000.000 parcial"));n.write(v,"totals-partial");
+            tap(v,"metric");tap(v,"option-3");amount(v,"98.000.000");
+            assertTrue(copy(v).contains("1 de 2 intervalos"));assertFalse(copy(v).contains("Por chamada"));close(a);
             db.execSQL("DELETE FROM ledger");add(db,at,"chat",0,0,0,0,0,0);
             v=open(a,set,2,false);amount(v,"0");assertFalse(copy(v).contains("Por chamada"));
             assertFalse(copy(v).contains("%"));assertNull(v.findViewWithTag("totals-input-bar"));close(a);

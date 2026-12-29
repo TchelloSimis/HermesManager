@@ -37,6 +37,27 @@ public final class FivePanelChecks {
             pixels.recycle();
         }
     }
+    private static void checkPending(PaceFixture a) throws Exception {
+        PredictionStatus.Companion.show(a);
+        View sheet=a.dialog.findViewById(android.R.id.content);
+        try {
+            long until=System.nanoTime()+5_000_000_000L;
+            while(sheet.findViewWithTag("prediction-ready")==null && System.nanoTime()<until){Thread.sleep(10);settle();}
+            assertNotNull(sheet.findViewWithTag("prediction-ready"));
+            String summary=words(sheet);
+            assertTrue(summary,summary.contains("Janela de 5 h") && !summary.contains("Semana"));
+            assertTrue(summary,summary.contains("30 min") && summary.indexOf("30 min")<summary.indexOf("2 h"));
+            assertTrue(summary,summary.contains("Sem prazo") && summary.contains("Faltam ciclos"));
+            assertTrue(summary,summary.indexOf("2 h")<summary.indexOf("4 h") && summary.contains("Fora desta janela"));
+            assertFalse(summary,summary.contains("Passos") || summary.contains("Ativas") || summary.contains("Ciclos anteriores"));
+            View history=find(sheet,"Histórico de 5 h");
+            press(history);
+            assertTrue(words(sheet),words(sheet).contains("Ciclos anteriores\n0"));
+            assertEquals("Expandido",history.getStateDescription());
+            press(history);
+            assertEquals(summary,words(sheet));
+        } finally {a.dialog.dismiss();settle();}
+    }
     static void run(NativeRender n) throws Exception {
         PaceFixture a=n.a;
         int metric=a.metric, group=a.group, refreshes=a.refreshes;
@@ -76,6 +97,10 @@ public final class FivePanelChecks {
         assertTrue(chart.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD,null));
         assertEquals(last,chart.getContentDescription().toString());
         assertTrue(last,last.contains("Habitual") && last.contains("abaixo"));
+        String currentReading=words(a.body.findViewWithTag("five-reading"));
+        assertTrue(currentReading,currentReading.contains(a.date(NOW,"HH:mm")) && currentReading.contains("Habitual"));
+        assertFalse(currentReading,currentReading.contains("abaixo"));
+        assertFalse(currentReading,currentReading.contains("64%"));
         a.scroll.scrollTo(0,0);settle();limitsAtTop(n);n.write(a.dock,"five");
         for(long t:a.five.future.keySet()) {
             assertTrue(chart.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD,null));
@@ -84,11 +109,14 @@ public final class FivePanelChecks {
             assertTrue(note,note.contains(a.number(a.five.future.get(t)[1])+"%"));
             TextView reading=a.body.findViewWithTag("five-reading");
             String visible=reading.getText().toString();
-            assertTrue(visible,visible.contains("Faixa"));
+            assertTrue(visible,visible.startsWith(a.date(t,"HH:mm")) && visible.contains("Previsão"));
+            assertTrue(visible,visible.contains("–") && !visible.contains("Faixa"));
+            assertTrue(note,note.contains("Faixa"));
             for(double value:a.five.future.get(t))assertTrue(visible,visible.contains(a.number(value)+"%"));
             assertTrue(note,note.contains(a.five.sources.get(t)) && note.contains("+"+((t-NOW)/60)+" min"));
             if(t==NOW+900) {
-                assertTrue(visible,visible.contains("1,2 p.p."));
+                assertTrue(visible,visible.contains("Erro médio 1,2 p.p."));
+                assertTrue(note,note.contains("Erro absoluto médio"));
                 assertTrue(note,note.contains("Linear 2,5") && note.contains("12 comparações") && note.contains("4 ciclos"));
             } else assertFalse(visible,visible.contains("Erro"));
             if(a.five.usual.containsKey(t))assertTrue(note,note.contains("Habitual "+a.number(a.five.usual.get(t))+"%"));
@@ -154,7 +182,18 @@ public final class FivePanelChecks {
         a.five=FiveHour.predict(java.util.Collections.singletonList(sample(NOW,33.5,NOW+3600)),NOW,null);
         assertTrue(a.five.future.isEmpty());a.five.scores=scores;a.show();settle();
         assertNull(a.body.findViewWithTag("five-details"));
-        assertFalse(words(a.body).contains("Erro absoluto médio"));
+        assertTrue(words(a.body).contains("Sem previsão"));
+        assertFalse(words(a.body).contains("Erro"));
+        assertTrue(words(a.body.findViewWithTag("five-reading")).contains(a.date(NOW,"HH:mm")));
+        if(n.profile.equals("390light") || n.profile.equals("320large")) {
+            checkPending(a);
+            a.displayTime=NOW+901;a.show();settle();
+            assertTrue(words(a.body).contains("Leitura antiga"));
+            assertNotNull(find(a.body,"Sincronizar agora"));
+            assertFalse(a.body.findViewWithTag("five-reading").isShown());
+            assertFalse(words(a.body).contains("Sem previsão"));
+            a.displayTime=NOW;
+        }
         assertSame(scores,a.five.scores);
         assertEquals(refreshes,a.refreshes);
         // A forecast can be issued repeatedly while viewing the plan, not on every redraw.

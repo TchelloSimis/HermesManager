@@ -23,6 +23,8 @@ internal object ForecastReadiness {
         return 96
     }
 
+    private fun minimum(count: Int) = "$count (mínimo: 96)"
+
     fun short(f: FiveHour.Result, now: Long, mini: Boolean): Window {
         val title = "Janela de 5 h"
         if (now !in f.at until f.reset || f.stale || now - f.at > 900) return stopped(title, "Leitura desatualizada")
@@ -46,11 +48,11 @@ internal object ForecastReadiness {
             }
         }
         val personal = f.sources.any { (t, source) -> t > now && !source.startsWith("Chronos-3 Mini") }
-        if (personal) active.add("Passos de 5 min")
-        else waiting.add(Slot("Passos de 5 min", null, if (f.priorCount < 5) "Faltam ciclos" else "Sem ciclo similar"))
-        val history = mutableListOf("Passos seguidos" to "${minOf(6, f.continuousSteps)} de 6",
+        if (personal) active.add("A cada 5 min")
+        else waiting.add(Slot("A cada 5 min", null, if (f.priorCount < 5) "Faltam ciclos" else "Sem ciclo semelhante"))
+        val history = mutableListOf("Intervalos seguidos de 5 min" to "${minOf(6, f.continuousSteps)} de 6",
             "Ciclos anteriores" to f.priorCount.toString())
-        if (mini) history.add("Passos válidos" to "${slots.count { it }} / 96 mín.")
+        if (mini) history.add("Intervalos de 5 min" to minimum(slots.count { it }))
         return Window(title, active, if (active.isEmpty()) "Aguardando dados" else f.source, waiting, history)
     }
 
@@ -185,12 +187,13 @@ internal object ForecastReadiness {
         val valid = (0 until 336).count { p.span(p.t - (it + 1) * H, p.t - it * H).isFinite() }
         val history = mutableListOf<Pair<String,String>>()
         if (mini) {
-            if (projection?.hourly == true) history.add("Resolução" to "Hora a hora")
-            history.add("Horas válidas" to "$valid / 96 mín.")
+            if (projection?.hourly == true) history.add("Previsões" to "Hora a hora")
+            history.add("Horas com dados" to minimum(valid))
             history.add("Horas seguidas" to "${minOf(6L, (p.t - p.begin) / H)} de 6")
         }
         history.add("Dias comparáveis" to "${coverage.days(p.t, D, p.t, true)} de 5")
         val method = when {
+            engine.contains("indisponível") && projection?.provisional == true -> "Ritmo recente · Mini indisponível"
             engine.contains("indisponível") -> engine
             projection?.provisional == true -> "Ritmo recente"
             active.isEmpty() -> "Aguardando dados"

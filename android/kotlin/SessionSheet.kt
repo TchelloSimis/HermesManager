@@ -56,6 +56,8 @@ internal class SessionSheet private constructor(
     private val body = a.box(false)
     private val summary = a.box(false)
     private val choices = a.box(false)
+    private val inspection = a.box(false)
+    private val gaps = a.box(false)
     private val results = a.box(false)
     private val details = a.box(false)
     private val expanded = mutableSetOf<Part>()
@@ -75,34 +77,36 @@ internal class SessionSheet private constructor(
         body.addView(summary, MATCH_PARENT, WRAP_CONTENT)
         choices.visibility = GONE
         hero()
-        gap(body, 10)
+        body.addView(inspection, MATCH_PARENT, WRAP_CONTENT)
+        inspection.addView(gaps, MATCH_PARENT, WRAP_CONTENT)
+        gap(inspection, 10)
         if (actors && usage.models.size > 1) {
             val people = a.label("Participantes", 14, a.fg)
             val models = a.label("Modelos", 14, a.fg)
             people.tag = "session-actors"
             models.tag = "session-models"
             tabs = listOf(people, models)
-            body.addView(SessionViews.switcher(a, people, models), MATCH_PARENT, WRAP_CONTENT)
-            gap(body, 6)
+            inspection.addView(SessionViews.switcher(a, people, models), MATCH_PARENT, WRAP_CONTENT)
+            gap(inspection, 6)
         } else if (actors || usage.models.size > 1) {
-            val label = text(body, if (actors) "Participantes" else "Modelos", 16, a.fg)
+            val label = text(inspection, if (actors) "Participantes" else "Modelos", 16, a.fg)
             label.isAccessibilityHeading = true
             PaceUI.weight(label, 580)
-            gap(body, 4)
+            gap(inspection, 4)
         }
-        body.addView(results, MATCH_PARENT, WRAP_CONTENT)
+        inspection.addView(results, MATCH_PARENT, WRAP_CONTENT)
         distribution()
         if (usage.named && set.ledger && !actors) {
             val children = a.s.delegates(row.agent, row.id)
             if (children > 0) {
-                gap(body, 6)
+                gap(inspection, 6)
                 val whole = if (row.kind == "rotina") "na rotina inteira" else "na conversa inteira"
                 val noun = if (children == 1) "delegação confirmada" else "delegações confirmadas"
-                text(body, "${ActivityRows.count(children.toLong())} $noun $whole", 14, a.muted)
+                text(inspection, "${ActivityRows.count(children.toLong())} $noun $whole", 14, a.muted)
             }
         }
-        gap(body, 4)
-        disclosure(body, details, "session-more", "Ver detalhes", "Ocultar detalhes", ::facts)
+        gap(inspection, 4)
+        disclosure(inspection, details, "session-more", "Ver detalhes", "Ocultar detalhes", ::facts)
         scroll.tag = "session-scroll"
         scroll.addView(body, MATCH_PARENT, WRAP_CONTENT)
 
@@ -137,6 +141,7 @@ internal class SessionSheet private constructor(
         }
         val heading = text(body, title, 20, a.fg)
         heading.tag = "session-title"
+        heading.breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED
         heading.isAccessibilityHeading = true
         val who = if (usage.named) ActivityRows.name(row.agent) else ""
         val context = (if (place.isEmpty() || place.equals(title, true)) who else place)
@@ -161,16 +166,11 @@ internal class SessionSheet private constructor(
         else -> ActivityRows.METRICS[which]
     }
 
-    private fun estimate(pp: Double): String =
-        if (pp > 0 && pp < .05 || pp > 99.95 && pp < 100) a.percent(pp) else ActivityRows.weekly(a, pp)
-
     private fun value(r: ActivityRows.Row, which: Int): String = when {
-        which == ActivityRows.WEEKLY && r.confidence && !r.displayShare.isFinite() -> r.displayLabel(a)
+        which == ActivityRows.WEEKLY && r.waiting -> "Aguarda leitura"
         !usage.value(r, which).isFinite() -> "Sem dados"
-        which == ActivityRows.WEEKLY -> {
-            val pp = usage.value(r, which)
-            if (r.confidence || r.partialShare) r.displayLabel(a) else estimate(pp)
-        }
+        which == ActivityRows.WEEKLY -> if (r.confidence || r.partialShare) r.displayLabel(a)
+            else ActivityRows.weekly(a, usage.value(r, which))
         which == ActivityRows.API_COST -> ApiCost.usd(r.usd)
         else -> ActivityRows.count(r.values[if (which == ActivityRows.EVENTS) 0 else which])
     }
@@ -183,6 +183,8 @@ internal class SessionSheet private constructor(
     }
 
     private fun hero() {
+        inspection.visibility = VISIBLE
+        gaps.removeAllViews()
         summary.removeAllViews()
         choices.removeAllViews()
         val button = a.box(false)
@@ -190,7 +192,7 @@ internal class SessionSheet private constructor(
         val fold = SessionViews.Fold(a)
         val title = caption(row, metric)
         val missing = !usage.value(row, metric).isFinite()
-        val amount = if (metric == ActivityRows.WEEKLY && missing) "Indisponível" else value(row, metric)
+        val amount = if (metric == ActivityRows.WEEKLY && missing && !row.waiting) "Indisponível" else value(row, metric)
         a.flex(top, PaceUI.weight(a.label(title, 15, a.fg), 550))
         top.addView(fold, a.dp(22), a.dp(22))
         button.addView(top, MATCH_PARENT, WRAP_CONTENT)
@@ -198,10 +200,10 @@ internal class SessionSheet private constructor(
         val number = text(button, amount, size, a.fg)
         number.tag = "session-amount"
         number.contentDescription = "$title: $amount"
-        number.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        button.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         number.letterSpacing = -.035f
         val field = if (metric == ActivityRows.EVENTS) 0 else metric
-        if (metric == ActivityRows.API_COST) {
+        if (metric == ActivityRows.API_COST || metric == ActivityRows.WEEKLY && !missing) {
             number.setAutoSizeTextTypeUniformWithConfiguration(14, size, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             number.maxLines = 1
         }
@@ -221,28 +223,30 @@ internal class SessionSheet private constructor(
             }
         }
         val coverage = when {
-            metric == ActivityRows.WEEKLY && usage.weeklyDetail -> row.weeklyCoverage()
+            metric == ActivityRows.WEEKLY && usage.weeklyDetail && !row.waiting -> row.weeklyCoverage()
             SessionUsage.partial(row, metric) ->
                 "${ActivityRows.count(row.known[field])} de ${ActivityRows.count(row.n)} intervalos"
             else -> ""
         }
         if (coverage.isNotEmpty()) text(button, coverage, 14, a.fg)
         if (!set.events) metricOptions()
+        val spoken = listOf("$title: $amount", coverage).filter { it.isNotEmpty() }.joinToString(". ")
+        button.isScreenReaderFocusable = true
         if (choices.childCount > 0) {
             button.tag = "session-metric"
-            button.contentDescription = listOf("$title: $amount", coverage, "Alterar métrica")
-                .filter { it.isNotEmpty() }.joinToString(". ")
-            button.isScreenReaderFocusable = true
+            button.contentDescription = "$spoken. Alterar métrica"
             SessionViews.action(button)
             fold.expanded(button, false)
             a.touch(button, a.soft, 24) {
                 val open = choices.visibility != VISIBLE
                 choices.visibility = if (open) VISIBLE else GONE
+                inspection.visibility = if (open) GONE else VISIBLE
                 fold.expanded(button, open)
                 if (open) reveal(choices.getChildAt(0))
             }
         } else {
             fold.visibility = GONE
+            button.contentDescription = spoken
             button.background = a.shape(a.soft, 24)
         }
         button.setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(12))
@@ -252,7 +256,7 @@ internal class SessionSheet private constructor(
             val count = if (row.weeklyGaps == 1L) "1 intervalo" else "${ActivityRows.count(row.weeklyGaps)} intervalos"
             val items = a.box(false)
             items.tag = "session-gap-items"
-            disclosure(summary, items, "session-gaps", "Ver $count sem estimativa", "Ocultar intervalos") {
+            disclosure(gaps, items, "session-gaps", "Ver $count sem estimativa", "Ocultar intervalos") {
                 intervals(it, 0, null, gapsOnly = true)
             }
         }
@@ -369,7 +373,8 @@ internal class SessionSheet private constructor(
             }
         }
         val n = usage.value(part.row, metric)
-        if (compare && (index > 0 || !last) && n > 0 && total > 0) {
+        if (compare && (index > 0 || !last) && n > 0 && total > 0 &&
+            !SessionUsage.partial(row, metric) && !(metric == ActivityRows.WEEKLY && row.partialShare)) {
             gap(head, 5)
             head.addView(SessionViews.bar(a, n, total), MATCH_PARENT, a.dp(4))
         }
@@ -402,7 +407,7 @@ internal class SessionSheet private constructor(
     private fun breakdown(target: LinearLayout, part: Part) {
         val r = part.row
         text(target, ActivityRows.range(a, set, r.first, r.last), 14, a.muted)
-        if (metric == ActivityRows.WEEKLY && usage.weeklyDetail && r.n < row.n) {
+        if (metric == ActivityRows.WEEKLY && usage.weeklyDetail && !r.waiting && r.n < row.n) {
             r.weeklyCoverage().takeIf { it.isNotEmpty() }?.let { text(target, it, 14, a.muted) }
         }
         val inline = if (actors) PAGE else 0
@@ -503,46 +508,53 @@ internal class SessionSheet private constructor(
 
     private fun interval(target: LinearLayout, c: Cursor, context: String) {
         val hasShare = usage.hasIntervalShare(c)
-        val share = if (hasShare) estimate(c.getDouble(7)) + usage.intervalConfidence(c) else "Sem dados"
-        val info = buildString {
-            if (set.events) {
-                append(ActivityRows.METRICS[ActivityRows.EVENTS]).append(": ").append(ActivityRows.count(c.getLong(8)))
-            } else {
+        val share = if (hasShare) ActivityRows.weekly(a, c.getDouble(7)) else "Sem dados"
+        val cost = if (set.events) null else c.getColumnIndexOrThrow("api_usd").takeUnless(c::isNull)
+            ?.let { ApiCost.usd(c.getDouble(it)) }
+        val amount = when (metric) {
+            ActivityRows.WEEKLY -> if (usage.weeklyDetail && !hasShare) usage.missingWeekly(c) else share
+            ActivityRows.API_COST -> cost ?: "Sem dados"
+            ActivityRows.EVENTS -> ActivityRows.count(c.getLong(8))
+            else -> if (c.isNull(10 + metric)) "Sem dados" else ActivityRows.count(c.getLong(10 + metric))
+        }
+        val period = ActivityRows.range(a, set, c.getLong(4), c.getLong(5))
+        val item = a.box(false)
+        val head = a.box(true)
+        val pair = SessionViews.pair(a, a.label(period, 14, a.fg), PaceUI.weight(a.label(amount, 14, a.fg), 580))
+        pair.isScreenReaderFocusable = false
+        a.flex(head, pair)
+        item.addView(head, MATCH_PARENT, WRAP_CONTENT)
+        text(item, context, 14, a.muted)
+        item.isScreenReaderFocusable = true
+        val spoken = "$period, $context, ${unit(metric)}: $amount"
+        item.contentDescription = spoken
+        item.setPadding(0, a.dp(5), 0, a.dp(5))
+        // An assistant event has no additional counters to reveal.
+        if (!set.events) {
+            val fold = SessionViews.Fold(a)
+            head.addView(fold, a.dp(24), a.dp(24))
+            val info = buildString {
                 append(c.getString(8)).append(" · ").append(c.getString(9))
                 for (i in 0 until ActivityRows.EVENTS) {
-                    if (!c.isNull(10 + i)) {
+                    if (i != metric && !c.isNull(10 + i)) {
                         append('\n').append(ActivityRows.LABELS[i]).append(": ").append(ActivityRows.count(c.getLong(10 + i)))
                     }
                 }
+                if (hasShare && metric != ActivityRows.WEEKLY) append('\n').append(limitLabel).append(": ").append(share)
+                if (cost != null && metric != ActivityRows.API_COST) append('\n').append(ApiCost.LABEL).append(": ").append(cost)
             }
-            if (hasShare) append('\n').append(limitLabel).append(": ").append(share)
+            val full = text(item, info, 14, a.fg)
+            full.visibility = GONE
+            fold.expanded(item, false)
+            a.touch(item, Color.TRANSPARENT, 12) {
+                val open = full.visibility == GONE
+                fold.expanded(item, open)
+                full.visibility = if (open) VISIBLE else GONE
+                item.contentDescription = if (open) "$spoken. $info" else spoken
+                if (open) reveal(full)
+            }
+            SessionViews.action(item)
         }
-        val col = if (set.events) 8 else if (metric == ActivityRows.API_COST) c.getColumnIndexOrThrow("api_usd") else 10 + metric
-        val amount = when {
-            metric == ActivityRows.WEEKLY -> share
-            c.isNull(col) -> "Sem dados"
-            metric == ActivityRows.API_COST -> ApiCost.usd(c.getDouble(col))
-            else -> ActivityRows.compact(c.getLong(col))
-        }
-        val item = a.box(false)
-        val period = ActivityRows.range(a, set, c.getLong(4), c.getLong(5))
-        text(item, "$period   ›\n$context", 14, a.fg)
-        val caption = when {
-            metric == ActivityRows.WEEKLY && usage.weeklyDetail && !hasShare -> usage.missingWeekly(c)
-            metric == ActivityRows.API_COST -> amount
-            else -> "$amount · ${unit(metric).lowercase(Main.PT)}"
-        }
-        text(item, caption, 14, a.muted)
-        val full = text(item, info, 14, a.fg)
-        full.visibility = GONE
-        item.stateDescription = "Recolhido"
-        a.touch(item, Color.TRANSPARENT, 12) {
-            val open = full.visibility == GONE
-            item.stateDescription = if (open) "Expandido" else "Recolhido"
-            full.visibility = if (open) VISIBLE else GONE
-            if (open) reveal(full)
-        }
-        SessionViews.action(item)
         target.addView(item, MATCH_PARENT, WRAP_CONTENT)
     }
 
@@ -558,12 +570,13 @@ internal class SessionSheet private constructor(
         content.visibility = GONE
         val button = ActivityRows.link(a, show) {}
         button.tag = tag
-        SessionViews.action(button)
+        button.stateDescription = "Recolhido"
         button.setOnClickListener {
             val open = content.visibility != VISIBLE
             if (open && content.childCount == 0) populate.accept(content)
             content.visibility = if (open) VISIBLE else GONE
             button.text = if (open) hide else show
+            button.stateDescription = if (open) "Expandido" else "Recolhido"
             if (open && content.childCount != 0) reveal(content.getChildAt(0))
         }
         parent.addView(button, MATCH_PARENT, WRAP_CONTENT)

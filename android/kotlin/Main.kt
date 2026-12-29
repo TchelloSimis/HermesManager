@@ -103,6 +103,10 @@ open class Main : ComponentActivity() {
     @JvmField var workCount = -1
     @JvmField var message = ""
     @JvmField var state = "Sem leitura"
+    var gatewayError = ""
+        private set
+    var restartNotSent = false
+        private set
     @JvmField var engine = "Histórico pessoal"
     @JvmField var progress = ""
     @JvmField var miniResult = ""
@@ -382,11 +386,18 @@ open class Main : ComponentActivity() {
             dispatchPermit = key
             try { request("restart") } finally { dispatchPermit = null }
         } else {
-            state = "Não foi possível salvar o pedido"
-            online = false
-            show()
-            Toast.makeText(this, "Pedido não enviado", Toast.LENGTH_LONG).show()
+            // No dispatch took place. SharedPreferences can still expose the
+            // unsaved key in memory. Never present it as an accepted request.
+            s.pref.edit().remove("job").apply()
+            restartStorageFailure()
         }
+    }
+
+    fun restartStorageFailure() {
+        restartNotSent = true
+        gatewayError = ""
+        online = false
+        show()
     }
 
     fun job() = s.pref.getString("job", "").orEmpty()
@@ -487,9 +498,9 @@ open class Main : ComponentActivity() {
                 paintWhenIdle(checkGateway = true)
             }
             is ManagerViewModel.Gateway -> {
-                gatewayResult(task.response != null, task.response, task.key, ui.session)
+                gatewayResult(task.response != null, task.response, task.key, ui.session, task.message)
                 if (task.reconcile) reconcileOnce(task.key, ui.session)
-                if (task.message.startsWith("Desbloqueie")) Toast.makeText(this, task.message, Toast.LENGTH_LONG).show()
+                if (page != 2 && task.message.startsWith("Desbloqueie")) Toast.makeText(this, task.message, Toast.LENGTH_LONG).show()
             }
             ManagerViewModel.Testing -> {
                 testing = true
@@ -538,13 +549,15 @@ open class Main : ComponentActivity() {
 
     @JvmField var bridgeVersion: String? = null
 
-    fun gatewayResult(success: Boolean, value: JSONObject?, key: String, e: Int) {
+    @JvmOverloads fun gatewayResult(success: Boolean, value: JSONObject?, key: String, e: Int, error: String = "") {
         if (!open || e != epoch) return
         val response = value?.takeIf { success }
         mainThread.removeCallbacks(poll)
         busy = false
         progress = ""
         online = response != null
+        restartNotSent = false
+        gatewayError = if (online) "" else error
         // Only pinned, authenticated status results identify the running bridge.
         bridgeVersion = when {
             response == null || response.opt("service") !is String || response.opt("enabled") !is Boolean -> null

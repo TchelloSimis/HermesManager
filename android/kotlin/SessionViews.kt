@@ -56,6 +56,29 @@ object SessionViews {
 
     private fun TextView.textWidth() = paint.measureText(text.toString())
 
+    // A long title wraps in the space left by the number. Move only wide
+    // values below it, using the list's actual width rather than the screen.
+    internal fun rankLine(a: Main, title: TextView, value: TextView): LinearLayout {
+        val line = object : LinearLayout(a) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val room = MeasureSpec.getSize(widthMeasureSpec)
+                val stack = value.textWidth() + a.dp(12) > room * .4f
+                orientation = if (stack) VERTICAL else HORIZONTAL
+                val params = title.layoutParams as LinearLayout.LayoutParams
+                params.width = if (stack) MATCH_PARENT else 0
+                params.weight = if (stack) 0f else 1f
+                params.marginEnd = if (stack) 0 else a.dp(12)
+                params.resolveLayoutDirection(layoutDirection)
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }
+        line.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        line.isBaselineAligned = false
+        line.addView(title, MATCH_PARENT, WRAP_CONTENT)
+        line.addView(value, WRAP_CONTENT, WRAP_CONTENT)
+        return line
+    }
+
     // Measure at the actual font scale and final weights. Stack rather than truncate.
     @JvmStatic fun pair(a: Main, label: TextView, value: TextView): LinearLayout {
         val line = object : LinearLayout(a) {

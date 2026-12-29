@@ -121,24 +121,29 @@ object FivePanel {
         if (!stale && f.left > 0) forecast.putAll(f.future.subMap(now, false, f.reset, true))
         val last = forecast.lastEntry()
         val summary = when {
-            stale -> "Saldo desatualizado"
-            f.left <= 0 -> "Limite atingido até ${a.date(f.reset,"HH:mm")}"
+            stale -> "Renova às ${a.date(f.reset, "HH:mm")}"
+            f.left <= 0 -> "Limite atingido"
             last == null -> "Sem previsão"
             last.value[1] <= 0 -> "Pode acabar antes da renovação"
             last.key == f.reset -> "Sobra prevista de ${a.number(last.value[1])}%"
             else -> "${a.number(last.value[1])}% previstos às ${a.date(last.key,"HH:mm")}"
         }
         val risk = !stale && (f.left <= 0 || last?.value?.get(1) == 0.0)
-        val primary = a.label(summary, if (a.narrow()) 18 else 20, if (risk) a.error else a.fg)
+        val primary = a.label(summary, if (a.narrow()) 18 else 20, when {
+            risk -> a.error
+            stale || last == null -> a.muted
+            else -> a.fg
+        })
         primary.tag = "five-outlook"
         primary.setPadding(0, a.dp(12), 0, a.dp(2))
         a.body.addView(primary, -1, -2)
         val readout = a.label("", 14, a.fg).apply {
             tag = "five-reading"
+            breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             setPadding(0, a.dp(6), 0, a.dp(2))
         }
-        val plot = ShortChart(a, f, forecast, readout)
+        val plot = ShortChart(a, f, forecast, readout, stale)
         a.body.addView(plot, -1, a.dp(if (a.large()) 188 else if (a.narrow()) 160 else 184))
         plot.legend(room)
         a.body.addView(readout, -1, -2)
@@ -149,7 +154,8 @@ object FivePanel {
     }
 
     private class ShortChart(
-        val a: Main, val data: FiveHour.Result, val projected: TreeMap<Long, DoubleArray>, val note: TextView
+        val a: Main, val data: FiveHour.Result, val projected: TreeMap<Long, DoubleArray>,
+        val note: TextView, val stale: Boolean
     ) : ChartGesture(a) {
         private val start = FivePanel.start(data)
         private val history = data.history.subMap(start, true, data.at, true)
@@ -188,8 +194,8 @@ object FivePanel {
 
         private fun pick(next: Long) {
             if (next !in points) return
-            if (note.text.isNotEmpty()) reveal(next)
-            if (cursor == next && note.text.isNotEmpty()) return
+            if (contentDescription != null) reveal(next)
+            if (cursor == next && contentDescription != null) return
             cursor = next
             savedCursor = if (next == data.at) -1L else next
             val balance = points.getValue(cursor)
@@ -198,9 +204,14 @@ object FivePanel {
             // The engine bins by elapsed phase, not by the nearest sample or by UTC bucket.
             val phase = start + (cursor - start) / STEP * STEP
             val reference = usual[phase]
+            val habitual = when {
+                reference != null -> "Habitual ${a.number(reference)}%"
+                usual.isNotEmpty() -> "Sem habitual neste ponto"
+                else -> null
+            }
             val comparison = when {
-                usual.isEmpty() -> ""
-                reference == null -> "\nSem habitual neste ponto"
+                habitual == null -> ""
+                reference == null -> "\n$habitual"
                 else -> {
                     val diff = balance - reference
                     val delta = when {
@@ -208,12 +219,12 @@ object FivePanel {
                         diff > 0 -> "${a.number(diff)} p.p. acima"
                         else -> "${a.number(-diff)} p.p. abaixo"
                     }
-                    "\nHabitual ${a.number(reference)}% · $delta"
+                    "\n$habitual · $delta"
                 }
             }
             val q = projected[cursor]
             val minutes = (cursor - data.at) / 60
-            val range = if (q == null) "" else " · Faixa ${a.number(q[0])}%–${a.number(q[2])}%"
+            val range = q?.let { "${a.number(it[0])}%–${a.number(it[2])}%" }
             // Only a score for this exact lead describes the selected forecast.
             val score = if (q == null) null else data.scores.firstOrNull { it.minutes.toLong() == minutes }
             fun pp(v: Double) = if (v > 0 && v < .05) "<0,1" else a.fmt(v)
@@ -224,9 +235,26 @@ object FivePanel {
                 ". Linear ${pp(score.baseline)} p.p. · $count em $cycles"
             }
             val lead = if (q == null) "" else ". +$minutes min · ${data.sources[cursor] ?: data.source}"
-            val full = "$stamp · $type ${a.number(balance)}%$range$comparison$error"
-            note.text = if (cursor == data.at && reference != null) "$stamp${comparison.replace("\n", " · ")}" else full
+            val reading = "$stamp · $type ${a.number(balance)}%"
+            val full = reading + (range?.let { " · Faixa $it" } ?: "") + comparison + error
             contentDescription = "Saldo de 5 horas. $full$detail$lead"
+            // The selected allowance already shows the last balance. Keep the full
+            // comparison and the exact lead in the chart's accessible description.
+            note.text = buildString {
+                if (cursor == data.at) {
+                    if (!stale) append("Leitura às $stamp")
+                } else append(reading)
+                if (range != null) append(" ($range)")
+                if (habitual != null) {
+                    if (isNotEmpty()) append(if (range == null && !a.large()) " · " else "\n")
+                    append(habitual)
+                }
+                if (score != null) {
+                    append(if (habitual == null || a.large()) "\n" else " · ")
+                    append("Erro médio ${pp(score.mae)} p.p.")
+                }
+            }
+            note.visibility = if (note.text.isEmpty()) GONE else VISIBLE
             invalidate()
         }
 
@@ -279,7 +307,7 @@ object FivePanel {
                 c.drawLine(d,y,8*d,y,pen)
                 c.drawLine(13*d,y,w-d,y,pen)
             }
-            if (projected.isNotEmpty()) key("Previsão", "traços curtos, faixa experimental") { c,w,y ->
+            if (projected.isNotEmpty()) key("Previsão", "traços curtos com faixa de saldo") { c,w,y ->
                 pen.color = forecastInk
                 pen.strokeWidth = 2.5f*d
                 pen.pathEffect = shortDash

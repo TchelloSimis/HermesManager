@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.graphics.drawable.RippleDrawable
 import android.widget.LinearLayout
 import android.view.View
-import android.widget.ImageView
 import android.widget.TextView
 import com.google.android.material.button.MaterialButton
 
@@ -72,22 +71,22 @@ object Controls {
         a.space(20)
         val note = a.box(false)
         a.body.addView(note, -1, -2)
-        val server = ImageView(a)
-        server.setImageResource(R.drawable.ic_dns)
-        server.setColorFilter(if (a.online || a.busy) a.accent else a.error)
-        note.addView(server, a.dp(64), a.dp(64))
-        PaceUI.gap(a, note, 12)
         val state = when {
             a.online -> a.state
             a.busy -> "Aguardando resposta"
+            a.restartNotSent -> "Reinício não enviado"
             pending -> "Reinício não confirmado"
-            else -> "Sem confirmação"
+            else -> a.gatewayError.ifEmpty { "Não foi possível consultar o Gateway" }
         }
         val title = Screen.center(a, note, state, 24, if (a.online || a.busy) a.fg else a.error)
         if (!a.online && a.busy && a.progress.isNotEmpty()) title.visibility = View.GONE
         title.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         if (a.online && a.active && a.uptime >= 0) Screen.center(a, note, "Há ${duration(a.uptime)}", 16, a.muted)
-        if (!a.online && a.checked > 0) Screen.center(a, note, "Última consulta · ${a.date(a.checked, "dd/MM HH:mm")}", 14, a.muted)
+        if (a.restartNotSent && !a.busy) {
+            Screen.center(a, note, "Não foi possível salvar o pedido no celular.", 15, a.fg)
+        } else if (pending && !a.online && !a.busy && a.gatewayError.isNotEmpty()) {
+            Screen.center(a, note, a.gatewayError, 15, a.error)
+        }
         if (pending && !a.busy && (!a.online || a.state == "Reinício não confirmado")) {
             Screen.center(a, note, "O pedido não será reenviado.", 15, a.fg)
         }
@@ -97,9 +96,11 @@ object Controls {
             a.workCount == 1 -> "1 agente ativo"
             else -> "${a.workCount} agentes ativos"
         }
-        if (a.online) {
-            if (agents.isNotEmpty()) Screen.center(a, note, agents, 16, a.fg)
-            if (a.checked > 0) Screen.center(a, note, "Consulta · ${a.date(a.checked, "dd/MM HH:mm")}", 14, a.muted)
+        if (a.online && agents.isNotEmpty()) Screen.center(a, note, agents, 16, a.fg)
+        if (a.checked > 0) {
+            val stamp = a.date(a.checked, if (Screen.day(a.checked) == Screen.day(a.now())) "HH:mm" else "dd/MM HH:mm")
+            val label = if (a.online) "Atualizado" else "Última resposta"
+            Screen.center(a, note, "$label · $stamp", 14, a.muted)
         }
         a.space(12)
         if (a.canRestart()) {
@@ -114,8 +115,8 @@ object Controls {
         } else {
             if (a.online && !pending && !a.enabled) a.line("Reinício desativado no computador.", 15)
             else if (a.online && !pending && a.waiting) a.line("Reinício temporariamente indisponível.", 15)
-            if (!a.busy) {
-                val retry = if (pending) "Verificar reinício" else if (a.online) "Atualizar" else "Tentar novamente"
+            if (!a.busy && (pending || !a.online)) {
+                val retry = if (pending) "Verificar reinício" else if (a.restartNotSent) "Atualizar estado" else "Tentar novamente"
                 command(a, retry, true) { a.request("status") }
             }
         }
@@ -177,7 +178,6 @@ object Controls {
         val time = when {
             partial -> "Sincronização parcial"
             last <= 0 -> "Sem sincronização"
-            a.message.isNotEmpty() -> "Última sincronização completa · ${a.date(last, "dd/MM HH:mm")}"
             Screen.day(last) == Screen.day(a.now()) -> "Sincronizado às ${a.date(last, "HH:mm")}"
             else -> "Sincronizado em ${a.date(last, "dd/MM HH:mm")}"
         }
@@ -249,10 +249,14 @@ object Controls {
             section(a, a.s.planName())
             val mini = a.s.hasMini()
             entry(a, "Previsões", last = false) { PredictionStatus.show(a) }
-            val status = if (a.s.claudeCosts()) a.s.estimateStatus else ""
-            entry(a, "Uso do plano", status, first = false, last = !mini) { PlanUse.show(a) }
+            val issue = if (!a.s.claudeCosts()) "" else when (a.s.estimateStatus) {
+                "dados parciais" -> "Dados incompletos"
+                "divergência" -> "Leituras divergentes"
+                else -> ""
+            }
+            entry(a, "Uso do plano", issue, first = false, last = !mini) { PlanUse.show(a) }
             if (mini) {
-                val result = if (a.testing) "Testando neste aparelho…" else a.miniResult.removePrefix("Mini verificado · ")
+                val result = if (a.testing) "Testando…" else a.miniResult.removePrefix("Mini verificado · ")
                 val test = entry(a, "Chronos-3 Mini", result,
                     first = false, test = true) { a.testMini() }
                 test.isEnabled = !a.busy && !a.testing

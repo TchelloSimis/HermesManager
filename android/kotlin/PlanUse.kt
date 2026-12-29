@@ -47,18 +47,17 @@ object PlanUse {
 
     @JvmStatic fun show(a: Main) {
         val body = Body(a)
-        val page = a.box(false)
+        val page = a.box(false).apply { setPadding(0, 0, a.dp(4), 0) }
         val windows = a.box(false)
         val notice = a.label("", 15, a.muted).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             visibility = View.GONE
         }
-        var training = false
+        var detailsOpen = false
         var preferShort = false
         var selectedReset: Long? = null
         var fallbackNotice: String? = null
         lateinit var schedule: (List<Long>) -> Unit
-        lateinit var categories: View
         fun draw() {
             val available = a.linked() && a.s.planProvider != "none"
             val week = if (available) week(a) else null
@@ -73,7 +72,7 @@ object PlanUse {
             }
             val short = five != null && (preferShort || week == null)
             val both = week != null && five != null
-            // Only a definitive fallback survives a category change. The week
+            // Only a definitive fallback survives a refresh. The week
             // itself may expire just as the short result arrives.
             if (both || week == null && five == null || previousReset == null || pendingShort != null) {
                 fallbackNotice = null
@@ -92,20 +91,22 @@ object PlanUse {
             if (!both) {
                 windows.removeAllViews()
             } else if (windows.childCount == 0) {
-                PaceUI.gap(a, windows, 8)
                 windows.addView(tabs(a, "Semana", "5 h", "plan-week", "plan-short", short) {
                     preferShort = it
                     draw()
                 }, -1, -2)
+                PaceUI.gap(a, windows, 14)
             }
             page.removeAllViews()
             val window = if (short) five else week
-            categories.visibility = if (window == null) View.GONE else View.VISIBLE
             if (window == null) {
                 val empty = if (available) "Sem leitura atual" else "Sem plano vinculado"
                 page.addView(a.label(empty, 16, a.muted), -1, -2)
-            } else if (training) calibration(a, page, short)
-            else breakdown(a, page, window, short)
+            } else {
+                if (message != null) PaceUI.gap(a, page, 8)
+                breakdown(a, page, window, short, both)
+                details(a, page, short, detailsOpen) { detailsOpen = it }
+            }
             if (pendingShort == null) {
                 preferShort = short
                 selectedReset = if (short) shortReset else weeklyReset
@@ -113,13 +114,7 @@ object PlanUse {
             schedule(listOfNotNull(weeklyReset, shortReset, pendingShort))
         }
         PaceUI.gap(a, body, 12)
-        categories = tabs(a, "Estimativas", "Calibração", "plan-conversations", "plan-calibration") {
-            training = it
-            draw()
-        }
-        body.addView(categories, -1, -2)
         body.addView(windows, -1, -2)
-        PaceUI.gap(a, body, 14)
         body.addView(notice, -1, -2)
         body.addView(page, -1, -2)
         PaceUI.sheet(a, "Uso do plano", body)
@@ -169,9 +164,13 @@ object PlanUse {
     }
 
     private data class Estimate(val row: ActivityRows.Row, val strict: Double? = null,
-                                val marked: Double = 0.0, val prediction: Double = 0.0,
+                                val prediction: Double = 0.0,
                                 val after: Double = 0.0, val partial: Boolean = false,
-                                val metered: Double = 0.0)
+                                val metered: Double = 0.0) {
+        // A marker on a metered row is not an additional charge.
+        val base get() = strict ?: metered
+        val total get() = base + prediction + after
+    }
 
     private class Ranking(val set: ActivityRows.SetOfRows) {
         val estimates = linkedMapOf<Pair<String, String>, Estimate>()
@@ -182,14 +181,13 @@ object PlanUse {
     // Read the optional overlay independently: widening the reconciliation query
     // would invalidate complete families as soon as a later call appeared.
     private fun hints(a: Main, w: Window, chats: Ranking, routines: Ranking,
-                      owners: MutableMap<Pair<String, String>, Ranking>): Boolean {
-        if (!chats.set.ledger || a.s.planProvider != "codex") return false
+                      owners: MutableMap<Pair<String, String>, Ranking>) {
+        if (!chats.set.ledger || a.s.planProvider != "codex") return
         val db = a.s.db
         val supported = db.rawQuery("SELECT * FROM ledger LIMIT 0", null).use { it.getColumnIndex("weekly_hint") >= 0 }
-        if (!supported) return false
+        if (!supported) return
         val until = minOf(a.now() + 1, a.p.reset)
         val current = ActivityRows.SetOfRows("ledger", w.first + 1, until, 0, true)
-        var found = false
         for (ranking in listOf(chats, routines)) {
             val rows = if (ranking === chats) current else current.routines()
             val valid = "origin='assinatura' AND calls>0 AND weekly_hint>0 AND weekly_hint<=100" +
@@ -218,16 +216,14 @@ object PlanUse {
                     // Pending work with no hint is unavailable, not a zero estimate.
                     if (c.isNull(index) && c.isNull(index + 1) && c.isNull(index + 2)) continue
                     val strict = ranking.estimates[key]?.strict
-                    ranking.estimates[key] = Estimate(row, strict, c.getDouble(index), c.getDouble(index + 1),
+                    ranking.estimates[key] = Estimate(row, strict, c.getDouble(index + 1),
                         c.getDouble(index + 2), c.getLong(index + 3) < row.n, c.getDouble(index + 4))
-                    found = true
                 }
             }
         }
-        return found
     }
 
-    private fun breakdown(a: Main, page: LinearLayout, w: Window, short: Boolean) {
+    private fun breakdown(a: Main, page: LinearLayout, w: Window, short: Boolean, both: Boolean) {
         val set = if (short) ActivityRows.Selection.shortWindow(a, w.first, w.at + 1).period
             else ActivityRows.SetOfRows(ActivityRows.accounting(a.s.db), w.first, w.at + 1, 0, true)
         // A family belongs to its root, not to the task or actor of a delegate.
@@ -252,31 +248,32 @@ object PlanUse {
         }
         val chats = ranking(set)
         val routines = ranking(set.routines())
-        summary(a, page, w, short, chats.share, routines.share)
-        if (!short) {
-            val provisional = hints(a, w, chats, routines, owners)
-            PaceUI.gap(a, page, 10)
-            val legend = "Calibrada: estimativa apoiada nas leituras do plano. " +
-                "Provisória: revista a cada sincronização. Indisponível: faltam dados."
-            page.addView(a.label(legend, 14, a.muted), -1, -2)
-            if (provisional) {
-                page.addView(a.label("Previsões fora da leitura não alteram o saldo.", 14, a.muted), -1, -2)
-            }
+        if (!short) hints(a, w, chats, routines, owners)
+        val chatShare = chats.share
+        val routineShare = routines.share
+        summary(a, page, w, short, both, chatShare, routineShare)
+        if (chatShare == null && routineShare == null && (chats.estimates.isNotEmpty() || routines.estimates.isNotEmpty())) {
+            PaceUI.gap(a, page, 16)
+            page.addView(a.label("Estimativas", 18, a.fg).apply { isAccessibilityHeading = true }, -1, -2)
         }
         section(a, page, chats, "Conversas", "plan")
-        if (routines.total > 0) section(a, page, routines, "Rotinas", "plan-routine")
+        section(a, page, routines, "Rotinas", "plan-routine")
     }
 
     private fun section(a: Main, page: LinearLayout, ranking: Ranking, headingText: String, tag: String) {
+        if (ranking.total == 0) return
         val set = ranking.set
-        val estimated = ranking.estimates.values.toList()
-        val confidence = !set.shortWindow && a.s.planProvider == "codex" && ActivityRows.hasConfidence(a.s.db)
-        fun amount(pp: Double) = if (confidence && pp > 0 && pp < .05) a.percent(pp) else ActivityRows.weekly(a, pp)
-        val total = ranking.total
-        PaceUI.gap(a, page, 16)
-        val heading = a.label(headingText, 18, a.fg).apply { isAccessibilityHeading = true }
-        val count = if (total == 0) "Sem registros" else "${estimated.size} de $total"
-        pair(a, page, heading, count, "$tag-count", a.muted)
+        val estimated = ranking.estimates.values.sortedByDescending { it.total }
+        fun amount(pp: Double) = if (pp > 0 && pp < .05) a.percent(pp) else ActivityRows.weekly(a, pp)
+        PaceUI.gap(a, page, 12)
+        val heading = PaceUI.weight(a.label(headingText, 16, a.fg), 640).apply { isAccessibilityHeading = true }
+        if (estimated.size == ranking.total) page.addView(heading, -1, -2)
+        else {
+            val missing = ranking.total - estimated.size
+            val coverage = if (estimated.isEmpty()) "$missing sem estimativa" else "$missing de ${ranking.total} sem estimativa"
+            pair(a, page, heading, coverage, "$tag-missing", a.muted)
+        }
+        if (estimated.isEmpty()) return
         val list = a.box(false)
         page.addView(list, -1, -2)
         fun append(from: Int) {
@@ -290,35 +287,53 @@ object PlanUse {
                 val name = if (n == 1) title else "$title · ${ActivityRows.name(row.agent)} · nº $n"
                 PaceUI.gap(a, list, 8)
                 val label = PaceUI.weight(a.label(name, 16, a.fg), 520)
-                val strict = estimate.strict
-                val provisional = estimate.marked > 0 || estimate.prediction > 0 || estimate.after > 0
-                // The marker is already included in the metered subtotal. The
-                // strict portion may be absent for a family with a prediction.
-                val base = strict ?: estimate.metered
-                val totalShare = base + estimate.prediction + estimate.after
-                val key = if (provisional) "$tag-estimate" else "$tag-share"
-                pair(a, list, label, amount(totalShare), key, a.accent)
-                if (confidence || provisional) {
-                    val status = when {
-                        !provisional -> "Calibrada"
-                        estimate.partial -> "Provisória · parcial"
-                        else -> "Provisória"
-                    }
-                    list.addView(a.label(status, 14, a.muted).apply { this.tag = "$tag-status" }, -1, -2)
+                val base = estimate.base
+                val mixed = listOf(base, estimate.prediction, estimate.after).count { it > 0 } > 1
+                val suffix = when {
+                    mixed -> "estimate"
+                    estimate.after > 0 -> "after"
+                    estimate.prediction > 0 -> "pending"
+                    else -> "share"
                 }
-                if (provisional) {
-                    fun detail(text: String, pp: Double, suffix: String) {
-                        if (pp > 0) pair(a, list, a.label(text, 14, a.muted),
-                            amount(pp), "$tag-$suffix", a.accent)
+                val text = amount(estimate.total)
+                val value = PaceUI.weight(a.label(text, 15, a.accent), 600).apply { this.tag = "$tag-$suffix" }
+                val line = SessionViews.rankLine(a, label, value)
+                val coverage = listOfNotNull(
+                    if (suffix == "after") "Após a leitura" else null,
+                    if (estimate.partial) "Parcial" else null
+                ).joinToString(" · ")
+                if (!mixed) {
+                    line.isScreenReaderFocusable = true
+                    list.addView(line, -1, -2)
+                } else {
+                    val toggle = a.box(true).apply {
+                        this.tag = "$tag-split"
+                        contentDescription = "$name: $text. Composição"
                     }
-                    if (estimate.prediction > 0 || estimate.after > 0) {
-                        detail("Com leitura", base, "share")
-                        if (estimate.marked > 0 && estimate.marked < base)
-                            detail("Já incluída na leitura", estimate.marked, "included")
-                        detail("Sem confirmação", estimate.prediction, "provisional")
-                        detail("Após a leitura", estimate.after, "after")
+                    val fold = SessionViews.Fold(a)
+                    a.flex(toggle, line)
+                    toggle.addView(fold, a.dp(24), a.dp(24))
+                    SessionViews.action(toggle)
+                    fold.expanded(toggle, false)
+                    list.addView(toggle, -1, -2)
+                    val parts = a.box(false)
+                    list.addView(parts, -1, -2)
+                    a.touch(toggle, Color.TRANSPARENT, 12) {
+                        val open = parts.childCount == 0
+                        fold.expanded(toggle, open)
+                        parts.removeAllViews()
+                        if (open) {
+                            fun part(caption: String, pp: Double, key: String) {
+                                if (pp > 0) pair(a, parts, a.label(caption, 14, a.muted), amount(pp), "$tag-$key", a.muted)
+                            }
+                            part("Pelas leituras", base, "share")
+                            part("Pela atividade", estimate.prediction, "pending")
+                            part("Após a leitura", estimate.after, "after")
+                        }
                     }
                 }
+                if (coverage.isNotEmpty()) list.addView(a.label(coverage, 14, a.muted)
+                    .apply { this.tag = "$tag-coverage" }, -1, -2)
             }
             if (end < estimated.size) {
                 val more = ActivityRows.link(a, "Mostrar mais") {}
@@ -331,41 +346,45 @@ object PlanUse {
             }
         }
         append(0)
-        if (total > estimated.size) {
-            divider(a, page)
-            pair(a, page, a.label(if (set.shortWindow) "Sem estimativa" else "Estimativa indisponível", 15, a.muted), (total - estimated.size).toString(),
-                "$tag-missing", a.muted)
-        }
     }
 
-    private fun summary(a: Main, page: LinearLayout, w: Window, short: Boolean, chats: Double?, routines: Double?) {
+    private fun summary(a: Main, page: LinearLayout, w: Window, short: Boolean, both: Boolean,
+                        chats: Double?, routines: Double?) {
         val assigned = (chats ?: 0.0) + (routines ?: 0.0)
         val card = a.box(false)
         val pad = a.dp(16)
         card.setPadding(pad, pad, pad, pad)
         card.background = a.shape(a.soft, 22)
         page.addView(card, -1, -2)
-        val title = if (short) "Uso medido · 5 h" else "Uso medido · semana"
+        val period = when { both -> ""; short -> " · 5 h"; else -> " · semana" }
+        val single = w.first == w.at
+        val title = (if (single) "Uso na primeira leitura" else "Uso medido") + period
         card.addView(PaceUI.weight(a.label(title, 16, a.fg), 560), -1, -2)
-        if (w.before > 0 && w.observed.isFinite()) {
-            card.addView(a.label("Desde a primeira leitura", 14, a.fg), -1, -2)
-        }
         fun percent(n: Double) = ActivityRows.weekly(a, n)
         val observed = w.observed
-        if (observed.isFinite()) {
-            val text = percent(observed)
-            card.addView(PaceUI.weight(a.label(text, if (a.large()) 32 else 42, a.fg), 660).apply {
-                tag = "plan-observed"
-                contentDescription = "Uso observado: $text"
-            }, -1, -2)
-        } else {
-            val state = if (w.first == w.at) "Uma leitura" else "Leituras parciais"
-            card.addView(a.label(state, 18, a.fg), -1, -2)
+        val interval = if (single) a.date(w.at, "dd/MM\u00a0HH:mm") else {
+            val end = if (Screen.day(w.first) == Screen.day(w.at)) "HH:mm" else "dd/MM\u00a0HH:mm"
+            "${a.date(w.first, "dd/MM\u00a0HH:mm")} – ${a.date(w.at, end)}"
         }
+        card.addView(a.label(interval, 14, a.muted), -1, -2)
+        if (single || observed.isFinite()) {
+            val text = percent(if (single) w.before else observed)
+            card.addView(PaceUI.weight(a.label(text, if (a.large()) 32 else 42, a.fg), 660).apply {
+                tag = if (single) "plan-before" else "plan-observed"
+                contentDescription = "$title: $text"
+            }, -1, -2)
+        } else card.addView(a.label("Leituras incompletas", 18, a.fg), -1, -2)
+        if (!single && w.before > 0) {
+            pair(a, card, a.label("Na primeira leitura", 14, a.muted), percent(w.before), "plan-before", a.muted)
+        }
+        if (chats == null && routines == null) return
         val canSplit = observed.isFinite() && assigned <= observed + 1e-8
+        val hasBar = canSplit && assigned > 0 && observed > 0 && (assigned < observed || chats != null && routines != null)
         val other = Screen.blend(a.soft, a.fg, .43f)
-        if (canSplit && observed > 0) {
-            PaceUI.gap(a, card, 10)
+        PaceUI.gap(a, card, 10)
+        card.addView(PaceUI.weight(a.label("Estimativas", 16, a.fg), 600).apply { isAccessibilityHeading = true }, -1, -2)
+        if (hasBar) {
+            PaceUI.gap(a, card, 6)
             card.addView(object : View(a) {
                 private val pen = Paint(Paint.ANTI_ALIAS_FLAG)
                 init {
@@ -385,99 +404,94 @@ object PlanUse {
                     canvas.drawRoundRect(end, 0f, width.toFloat(), h, h / 2, h / 2, pen)
                 }
             }, -1, a.dp(10))
+            PaceUI.gap(a, card, 6)
         }
-        PaceUI.gap(a, card, 10)
-        pair(a, card, a.label("Conversas (est.)", 15, a.fg),
-            chats?.let(::percent) ?: "—", "plan-assigned", dot = a.fg)
-        pair(a, card, a.label("Rotinas (est.)", 15, a.fg),
-            routines?.let(::percent) ?: "—", "plan-routines", dot = a.accent)
-        if (canSplit) {
-            val rest = maxOf(0.0, observed - assigned)
-            pair(a, card, a.label("Sem atribuição", 15, a.fg), percent(rest), "plan-rest", dot = other)
-        } else if (observed.isFinite()) {
-            card.addView(a.label("Estimativas acima da leitura", 15, a.fg), -1, -2)
+        fun share(name: String, value: Double, key: String, color: Int) {
+            pair(a, card, a.label(name, 15, a.fg), percent(value), key, dot = color.takeIf { hasBar })
         }
-        if (w.before > 0) {
-            PaceUI.gap(a, page, 6)
-            pair(a, page, a.label("Antes da primeira leitura", 14, a.muted), percent(w.before), "plan-before", a.muted)
-        }
+        if (chats != null) share("Conversas", chats, "plan-assigned", a.fg)
+        if (routines != null) share("Rotinas", routines, "plan-routines", a.accent)
+        if (canSplit) share("Não identificado", maxOf(0.0, observed - assigned), "plan-rest", other)
+        else if (observed.isFinite()) card.addView(a.label("Estimativas acima do uso medido", 15, a.muted), -1, -2)
     }
 
-    private fun divider(a: Main, page: LinearLayout) {
+    private fun details(a: Main, page: LinearLayout, short: Boolean, expanded: Boolean, onChange: (Boolean) -> Unit) {
+        if (a.s.planProvider != "codex") return
+        val entries = Calibration.read(a, short).orEmpty()
+        val trial = Calibration.group(a, short)
+        val group = trial?.takeIf {
+            it.train > 0 || it.checks > 0 || it.assigned > 0 || it.excluded > 0 || it.disagreements > 0
+        }
+        if (group == null && trial?.reason == "coverage") {
+            PaceUI.gap(a, page, 10)
+            page.addView(a.label("Faltam registros. Sincronize novamente.", 15, a.muted), -1, -2)
+        }
+        if (group == null && entries.isEmpty()) return
         PaceUI.gap(a, page, 12)
-        page.addView(View(a).apply { setBackgroundColor(a.track) }, -1, a.dp(1))
-        PaceUI.gap(a, page, 12)
-    }
-
-    private fun groupProgress(a: Main, page: LinearLayout, group: Calibration.Group, short: Boolean) {
-        val state = when (group.reason) {
-            "active" -> "Ativa"
-            "collecting" -> "Em treino"
-            "validating" -> "Em validação"
-            "unstable" -> "Instável"
-            else -> "Pendente"
+        val button = a.box(true).apply {
+            tag = "plan-details"
+            contentDescription = "Base das estimativas"
         }
-        val reason = when (group.reason) {
-            "ambiguous" -> "Há registros sem origem de pagamento confirmada."
-            "coverage" -> "Faltam dados de atividade. Sincronize novamente."
-            "insufficient" -> if (group.train < 6) "Faltam períodos com tarefas simultâneas."
-                else "Faltam períodos com mais uso ou variação entre tarefas."
-            "unstable" -> "As estimativas divergiram do uso observado. É preciso validar de novo."
-            "unidentified" -> "Ainda não é possível separar o consumo de cada tarefa."
-            "no_activity" -> "Nenhuma atividade da assinatura nesta janela."
-            else -> null
+        val fold = SessionViews.Fold(a)
+        a.flex(button, PaceUI.weight(a.label(button.contentDescription.toString(), 16, a.accent), 600))
+        button.addView(fold, a.dp(24), a.dp(24))
+        SessionViews.action(button)
+        page.addView(button, -1, -2)
+        val content = a.box(false)
+        page.addView(content, -1, -2)
+        fun display(open: Boolean) {
+            fold.expanded(button, open)
+            content.removeAllViews()
+            if (open) samples(a, content, short, group, entries)
         }
-        val heading = a.label("Estimativa em grupo", 18, a.fg).apply { isAccessibilityHeading = true }
-        pair(a, page, heading, state, "plan-group-state", a.accent)
-        if (reason != null) {
-            PaceUI.gap(a, page, 6)
-            page.addView(a.label(reason, 15, a.muted).apply { tag = "plan-group-reason" }, -1, -2)
-        }
-        fun stat(label: String, count: Int, tag: String, minimum: Int = 0) {
-            PaceUI.gap(a, page, 8)
-            val value = if (count < minimum) "$count de $minimum" else count.toString()
-            pair(a, page, a.label(label, 15, a.muted), value, "plan-group-$tag")
-        }
-        if (group.train > 0 || group.checks > 0 || group.reason == "collecting") {
-            val duration = when {
-                group.reason != "collecting" -> ""
-                short -> " · 15 min"
-                else -> " · 2 h"
+        display(expanded)
+        a.touch(button, Color.TRANSPARENT, 12) {
+            val open = content.childCount == 0
+            onChange(open)
+            display(open)
+            if (open) content.post {
+                val scroll = page.parent?.parent as? android.widget.ScrollView
+                if (content.isAttachedToWindow && content.childCount > 0) scroll?.smoothScrollTo(0, page.top + button.top)
             }
-            stat("Blocos de treino$duration", group.train, "train", 6)
-            stat("Blocos de validação", group.checks, "checks", 3)
         }
-        if (group.active || group.assigned > 0) stat("Blocos atribuídos no histórico", group.assigned, "assigned")
-        if (group.excluded > 0) stat("Blocos excluídos", group.excluded, "excluded")
-        if (group.disagreements > 0) stat("Divergências", group.disagreements, "disagreements")
     }
 
-    private fun calibration(a: Main, page: LinearLayout, short: Boolean) {
-        val codex = a.s.planProvider == "codex"
-        val entries = if (codex) Calibration.read(a, short) else null
-        val group = if (codex) Calibration.group(a, short) else null
-        if (group != null) {
-            groupProgress(a, page, group, short)
-            if (entries.isNullOrEmpty()) return
-            divider(a, page)
-            page.addView(PaceUI.weight(a.label("Tarefas isoladas", 16, a.fg), 600).apply {
-                isAccessibilityHeading = true
-            }, -1, -2)
-            PaceUI.gap(a, page, 8)
+    private fun samples(a: Main, page: LinearLayout, short: Boolean, group: Calibration.Group?, entries: List<Calibration.Entry>) {
+        fun stat(label: String, value: String, tag: String) {
+            pair(a, page, a.label(label, 15, a.muted), value, tag)
         }
-        if (entries.isNullOrEmpty()) {
-            val version = a.bridgeVersion
-            val supported = codex && (version == "1.3.0" || Releases.newer(version, "1.3.0"))
-            val state = if (supported) "Sem amostras disponíveis" else "Calibração indisponível"
-            page.addView(a.label(state, 16, a.muted), -1, -2)
-            return
+        fun count(n: Int, goal: Int) = if (n < goal) "$n de $goal" else n.toString()
+        if (group != null) {
+            val reason = when (group.reason) {
+                "active" -> "Disponível"
+                "collecting" -> "Reunindo dados"
+                "validating" -> "Em análise"
+                "coverage" -> "Dados incompletos. Sincronize novamente."
+                "ambiguous" -> "Origem do uso não confirmada"
+                "unstable" -> "Estimativas divergentes do uso medido"
+                "insufficient" -> if (group.train < 6) "Poucos períodos com tarefas simultâneas" else "Pouca variação no uso"
+                "unidentified" -> "Não foi possível separar o uso por tarefa"
+                else -> "Sem atividade no plano"
+            }
+            page.addView(a.label("Tarefas simultâneas", 16, a.fg).apply { isAccessibilityHeading = true }, -1, -2)
+            page.addView(a.label(reason, 15, a.muted).apply { tag = "plan-group-state" }, -1, -2)
+            val duration = if (short) "15 min" else "2 h"
+            if (group.train > 0) stat("Períodos de $duration", count(group.train, 6), "plan-group-train")
+            if (group.checks > 0 || group.train >= 6) stat("Verificações", count(group.checks, 3), "plan-group-checks")
+            if (group.active || group.assigned > 0) stat("Períodos com estimativa", group.assigned.toString(), "plan-group-assigned")
+            if (group.excluded > 0) stat("Períodos excluídos", group.excluded.toString(), "plan-group-excluded")
+            if (group.disagreements > 0) stat("Divergências", group.disagreements.toString(), "plan-group-disagreements")
+            if (entries.isNotEmpty()) {
+                PaceUI.gap(a, page, 14)
+                page.addView(a.label("Tarefas individuais", 16, a.fg).apply { isAccessibilityHeading = true }, -1, -2)
+            }
         }
         entries.sortedByDescending { it.ready }.forEachIndexed { i, e ->
-            if (i > 0) divider(a, page)
+            if (i > 0 || group != null) PaceUI.gap(a, page, 12)
             val model = e.model.replaceFirst("gpt-", "GPT-")
                 .replace(Regex("-(astra|terra|sol|luna)$")) { " " + it.groupValues[1].replaceFirstChar(Char::uppercaseChar) }
-            val name = a.label(model, 18, a.fg).apply { isAccessibilityHeading = true }
-            pair(a, page, name, if (e.ready) "Ativo" else "Em treino", "plan-state", a.accent)
+            val name = PaceUI.weight(a.label(model, 16, a.fg), 600).apply { isAccessibilityHeading = true }
+            pair(a, page, name, if (e.ready) "Disponível" else "Em análise", "plan-state", a.accent)
             val operation = when (e.operation) {
                 "principal" -> "Principal"
                 "voice_chat" -> "Voz"
@@ -489,16 +503,12 @@ object PlanUse {
                 else -> "Outra tarefa"
             }
             page.addView(a.label(operation, 15, a.muted), -1, -2)
-            fun stat(label: String, value: String, tag: String) {
-                PaceUI.gap(a, page, 8)
-                pair(a, page, a.label(label, 15, a.muted), value, tag)
-            }
-            stat("Amostras de treino", if (e.train < 6) "${e.train} de 6" else e.train.toString(), "plan-train")
+            stat("Amostras", count(e.train, 6), "plan-train")
             if (!e.ready) {
-                val pp = a.number(e.pp)
-                stat("Uso observado", if (e.pp < 6) "$pp de 6 p.p." else "$pp p.p.", "plan-pp")
+                val pp = "${a.number(e.pp)}%"
+                stat("Uso nas amostras", if (e.pp < 6) "$pp (mín. 6%)" else pp, "plan-pp")
             }
-            stat("Validações", if (e.checks < 3) "${e.checks} de 3" else e.checks.toString(), "plan-checks")
+            stat("Verificações", count(e.checks, 3), "plan-checks")
         }
     }
 }

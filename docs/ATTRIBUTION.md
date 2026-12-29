@@ -1,6 +1,8 @@
 # Uso estimado por conversa e rotina
 
-### Confiança da estimativa semanal (Pace 1.5.12)
+### Como a ponte Pace 1.5.12 estima o uso semanal
+
+A lista mostra o percentual de cada conversa, rotina ou modelo. Os critérios abaixo são internos: o aplicativo identifica a métrica como estimativa e indica quando faltam dados para completar uma soma.
 
 - **Calibrada:** o cálculo tem suporte do medidor. Isso não significa que o provedor informou o gasto exato daquela conversa.
 - **Provisória:** há dados para uma primeira aproximação. A próxima sincronização pode mudar o valor. Um subtotal que inclua uma parcela provisória também é provisório.
@@ -14,7 +16,9 @@ A previsão pode ficar acima ou abaixo do avanço observado. Uma renovação nã
 
 ### Consumo e cobertura
 
-Em **Ajustes → Uso do plano**, a barra separa conversas e rotinas. Cada grupo entra uma só vez, junto com suas delegações. **Sem atribuição** é a diferença entre o uso observado e a soma das estimativas completas das duas listas, antes do arredondamento. Se a soma ultrapassa a leitura, o app omite a barra e a diferença em vez de exibir um valor negativo. A janela de 5 h não reutiliza percentuais semanais.
+Em **Ajustes → Uso do plano**, a divisão do uso medido considera apenas as estimativas completas até a última leitura. Cada conversa ou rotina entra uma vez, com suas delegações. **Não identificado** é a diferença entre o uso observado e a soma dessas estimativas antes do arredondamento. Se a soma ultrapassar a leitura, o app omite a barra e a diferença em vez de exibir um valor negativo.
+
+As listas abaixo também incluem estimativas pela atividade e trabalho posterior à leitura. Por isso, a soma das linhas pode diferir da divisão acima. Toque em um valor com seta para abrir as parcelas. O limite de 5 h não reutiliza percentuais semanais.
 
 Uma leitura mede o **uso da conta**. Ela não identifica a conversa que consumiu a franquia. Um ponto percentual (pp) aqui significa 1% do limite da janela indicada. As parcelas são estimativas, não medições de cobrança. Ausência significa **sem estimativa**, nunca zero. Em **Atividade → Conversas**, a lista, o detalhe, os modelos, os subagentes e o subtotal do filtro mostram **até HH:mm** quando só faltam registros posteriores à última leitura. Se há lacunas até essa leitura, a soma conhecida aparece como **parcial**. Nenhum desses subtotais substitui uma estimativa completa em **Uso do plano**. Os contadores continuam disponíveis.
 

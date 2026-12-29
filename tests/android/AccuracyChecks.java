@@ -240,19 +240,34 @@ final class AccuracyChecks {
                     new Object[]{at, at+1, 1, at+3600, j==0 || j==12 ? 94 : 31, "teste", 0, 64, RESET, 95});
             }
             a.p = a.s.load();
-            a.forecast = null;
+            a.forecast = Projection.make(a.p, new double[3][]);
+            a.forecast.future.put(NOW+3600, new double[]{1, 2, 3});
+            a.forecast.sources.put(NOW+3600, Projection.PERSONAL);
+            a.forecast.basis = "Dias semelhantes · faixa experimental";
+            a.forecast.getCalibration().put(1, new WeeklyBands.Rule(24, 1, 1, 8, 6));
+            a.forecast.getCalibration().put(3, new WeeklyBands.Rule(1, 0, 1, 0, 0));
+            a.forecast.weights.put(6, new WeeklyBlend.Weight(1, 2, 3));
             assertEquals(from+9*900L, a.p.cycleStart);
             Screen.forecast(a);
             NativeRender.settle();
             StringBuilder text = new StringBuilder();
-            NativeRender.press(NativeRender.find(a.dialog.findViewById(android.R.id.content), "Detalhes"));
-            NativeRender.collect(a.dialog.findViewById(android.R.id.content), new ArrayList<>(), text);
+            android.view.View sheet = a.dialog.findViewById(android.R.id.content);
+            assertNotNull(sheet.findViewWithTag("forecast-range"));
+            String summary = FivePanelChecks.words(sheet);
+            assertFalse(summary, summary.contains("Dias semelhantes") || summary.contains("comparação") || summary.contains("ajuste"));
+            NativeRender.press(NativeRender.find(sheet, "Detalhes"));
+            NativeRender.collect(sheet, new ArrayList<>(), text);
+            assertTrue(text.toString(), text.toString().contains("Dias semelhantes"));
+            assertFalse(text.toString(), text.toString().contains("experimental"));
+            assertTrue(text.toString(), text.toString().contains("1 h\n6 de 8"));
+            assertTrue(text.toString(), text.toString().contains("3 h\n1 comparação"));
+            assertTrue(text.toString(), text.toString().contains("6 h\n50,0% · 1 comparação"));
             assertTrue(text.toString(), text.toString().contains("Em 1 hora\n1,0 p.p.\n2 comparações"));
             a.dialog.dismiss();NativeRender.settle();
             // Origin overwritten by a restored balance in the same second. The new
             // path to the target is continuous but the old issue no longer applies.
             db.execSQL("UPDATE usage SET u=0 WHERE t=?",new Object[]{from});
-            a.p=a.s.load();Screen.forecast(a);NativeRender.settle();text.setLength(0);
+            a.p=a.s.load();a.forecast=null;Screen.forecast(a);NativeRender.settle();text.setLength(0);
             NativeRender.press(NativeRender.find(a.dialog.findViewById(android.R.id.content), "Detalhes"));
             NativeRender.collect(a.dialog.findViewById(android.R.id.content), new ArrayList<>(), text);
             assertTrue(text.toString(),text.toString().contains("Em 1 hora\n1,0 p.p.\n1 comparação"));

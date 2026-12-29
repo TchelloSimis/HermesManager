@@ -89,11 +89,11 @@ object Releases {
             fresh(p.getLong("at", 0), a.now()) && p.getString("error", "").isNullOrEmpty()
         ) remote.removePrefix("v") else BUNDLED_BRIDGE
         val versions = when {
-            installed == "legacy" -> "Sua ponte não informa a versão. A mais atual é $latest."
-            newer(latest, installed) -> "Sua versão da ponte é $installed e a mais atual é $latest."
+            installed == "legacy" -> "Ponte sem versão informada. Disponível: $latest."
+            newer(latest, installed) -> "Ponte $installed · $latest disponível."
             else -> return null
         }
-        return "$versions Peça ao Hermes para atualizá-la."
+        return "$versions Atualize pelo Hermes."
     }
 
     @JvmStatic fun bridgeOutdated(a: Main) = bridgeNotice(a) != null

@@ -27,7 +27,25 @@ public final class PlanUseChecks {
         return out.toString();
     }
 
-    private static void value(View v, String tag, String expected) {
+    static void clean(View v) {
+        String text = (v instanceof TextView ? ((TextView)v).getText() : "") + " " + v.getContentDescription() + " " + v.getStateDescription();
+        assertFalse(text, text.matches("(?isu).*(calibra|provisóri|treino|sem amostras).*"));
+        if (v instanceof ViewGroup group) {
+            for (int i=0; i<group.getChildCount(); i++) clean(group.getChildAt(i));
+        }
+    }
+
+    private static void details(View v) {
+        View button = v.findViewWithTag("plan-details");
+        assertNotNull(button);
+        assertEquals("Recolhido", button.getStateDescription());
+        NativeRender.press(button);
+        assertEquals("Expandido", button.getStateDescription());
+        assertTrue(button.getHeight() >= ((Main)button.getContext()).dp(48));
+        clean(v);
+    }
+
+    static void value(View v, String tag, String expected) {
         TextView text = v.findViewWithTag(tag);
         assertNotNull(tag, text);
         assertEquals(tag, expected, text.getText().toString());
@@ -69,16 +87,22 @@ public final class PlanUseChecks {
         value(v,"plan-observed","10%");
         value(v,"plan-assigned","2%");
         value(v,"plan-routines","3%");
-        value(v,"plan-count","1 de 1");
         value(v,"plan-share","2%");
-        value(v,"plan-routine-count","1 de 4");
         value(v,"plan-routine-share","3%");
-        value(v,"plan-routine-missing","3");
+        value(v,"plan-routine-missing","3 de 4 sem estimativa");
         assertNull(v.findViewWithTag("plan-missing"));
         String text = words(v);
         assertTrue(text.contains("Bot Chat") && text.contains("Rotinas"));
+        assertTrue(text.contains("Não identificado") && text.contains("Na primeira leitura"));
         assertFalse(text.contains("Oculto") || text.contains("Externo"));
         NativeRender.settle();
+        TextView share = v.findViewWithTag("plan-share");
+        TextView title = (TextView)((ViewGroup)share.getParent()).getChildAt(0);
+        assertTrue(title.getLineCount() > 1);
+        assertEquals(0, title.getLayout().getEllipsisCount(title.getLineCount()-1));
+        assertTrue(share.getTop() >= title.getBottom() || title.getRight() + a.dp(12) <= share.getLeft());
+        assertEquals(1, share.getLineCount());
+        assertEquals(0, share.getLayout().getEllipsisCount(0));
         capture.write(v,"plan-routines");
         Bitmap bar = NativeRender.draw(v.findViewWithTag("plan-bar"));
         try {
@@ -91,7 +115,7 @@ public final class PlanUseChecks {
         if (scroll.canScrollVertically(1)) {
             scroll.scrollTo(0,scroll.getChildAt(0).getHeight());
             NativeRender.settle();
-            View last = v.findViewWithTag("plan-routine-missing");
+            View last = v.findViewWithTag("plan-routine-share");
             android.graphics.Rect visible = new android.graphics.Rect();
             assertTrue(last.getLocalVisibleRect(visible));
             assertEquals(last.getHeight(),visible.height());
@@ -111,7 +135,7 @@ public final class PlanUseChecks {
         v = sheet(a);
         value(v,"plan-routines","3%");
         assertTrue(v.findViewWithTag("plan-short").performClick());
-        value(v,"plan-routines","—");
+        assertNull(v.findViewWithTag("plan-routines"));
         value(v,"plan-rest","3,5%");
         assertNull(v.findViewWithTag("plan-routine-share"));
         a.dialog.dismiss();
@@ -122,14 +146,14 @@ public final class PlanUseChecks {
         v = sheet(a);
         assertNull(v.findViewWithTag("plan-bar"));
         assertNull(v.findViewWithTag("plan-rest"));
-        assertTrue(words(v).contains("Estimativas acima da leitura"));
+        assertTrue(words(v).contains("Estimativas acima do uso medido"));
         a.dialog.dismiss();
         db.execSQL("DELETE FROM ledger WHERE id!='r'");
         v = sheet(a);
-        value(v,"plan-assigned","—");
+        assertNull(v.findViewWithTag("plan-assigned"));
         value(v,"plan-routines","3%");
         value(v,"plan-rest","1%");
-        value(v,"plan-count","Sem registros");
+        assertFalse(words(v).contains("Conversas"));
         a.dialog.dismiss();
         db.execSQL("UPDATE ledger SET pp=0");
         v = sheet(a);
@@ -139,10 +163,12 @@ public final class PlanUseChecks {
         db.execSQL("DELETE FROM ledger");
         db.execSQL("DELETE FROM detail");
         v = sheet(a);
-        value(v,"plan-assigned","—");
-        value(v,"plan-routines","—");
-        value(v,"plan-rest","4%");
-        assertNull(v.findViewWithTag("plan-routine-count"));
+        assertNull(v.findViewWithTag("plan-assigned"));
+        assertNull(v.findViewWithTag("plan-routines"));
+        value(v,"plan-observed","4%");
+        assertNull(v.findViewWithTag("plan-rest"));
+        assertNull(v.findViewWithTag("plan-bar"));
+        assertFalse(words(v).contains("Rotinas") || words(v).contains("Estimativas"));
         a.dialog.dismiss();
 
         // Only a short window, with a single reading. No weekly fallback.
@@ -150,9 +176,10 @@ public final class PlanUseChecks {
         history.remove(t-300);
         insert(db,t,"r","rotina","assinatura",3.0,1.0);
         v = sheet(a);
-        assertTrue(words(v).contains("Uma leitura"));
+        assertTrue(words(v).contains("Uso na primeira leitura · 5 h"));
+        assertNull(v.findViewWithTag("plan-observed"));
         value(v,"plan-before","14%");
-        value(v,"plan-routines","—");
+        assertNull(v.findViewWithTag("plan-routines"));
         assertNull(v.findViewWithTag("plan-rest"));
         assertNull(v.findViewWithTag("plan-bar"));
         a.dialog.dismiss();
@@ -172,7 +199,7 @@ public final class PlanUseChecks {
         SQLiteDatabase db = a.s.db;
         Pace saved = a.p;
         FiveHour.Result five = a.five;
-        String provider = a.s.planProvider, version = a.bridgeVersion;
+        String provider = a.s.planProvider;
         long t = a.now();
         String one = ActivityRows.key("fixture","a"), two = ActivityRows.key("fixture","b"), three = ActivityRows.key("fixture","c");
         assertFalse(a.s.pref.contains(one) || a.s.pref.contains(two) || a.s.pref.contains(three));
@@ -188,7 +215,6 @@ public final class PlanUseChecks {
             insert(db,t-20,"c","outro provedor",5.0,1.0);
             insert(db,t-400,"old","assinatura",8.0,1.0);
             a.s.planProvider = "codex";
-            a.bridgeVersion = "1.3.0";
             db.execSQL("DELETE FROM calibration");
             db.execSQL("DELETE FROM attribution_v2");
             db.execSQL("INSERT OR REPLACE INTO subscription_plan(single,provider) VALUES(1,'codex')");
@@ -205,7 +231,7 @@ public final class PlanUseChecks {
             assertNull(v.findViewWithTag("plan-before"));
             value(v,"plan-assigned","2%");
             value(v,"plan-rest","9%");
-            value(v,"plan-missing","2");
+            value(v,"plan-missing","2 de 3 sem estimativa");
             assertNotNull(v.findViewWithTag("plan-bar"));
             assertNull(v.findViewWithTag("plan-short"));
             String text = words(v);
@@ -213,33 +239,43 @@ public final class PlanUseChecks {
             assertEquals(text.indexOf("Bot Chat"),text.lastIndexOf("Bot Chat"));
             assertFalse(text.contains("Oculto") || text.contains("Externo"));
             assertFalse(v.findViewWithTag("plan-missing").isClickable());
-            assertTrue(v.findViewWithTag("plan-calibration").performClick());
-            assertFalse(words(v).contains("Bot Chat"));
+            clean(v);
+            assertNull(v.findViewWithTag("plan-calibration"));
+            assertNull(v.findViewWithTag("plan-state"));
+            capture.write(v,"plan-conversations");
+            details(v);
+            value(v,"plan-rest","9%");
+            assertTrue(words(v).contains("Bot Chat"));
             assertTrue(words(v).contains("GPT-6.3 Astra") && words(v).contains("GPT-6.1 Terra"));
-            assertTrue(words(v).contains("4 de 6") && words(v).contains("1 de 6 p.p."));
-            value(v,"plan-state","Ativo");
+            assertTrue(words(v).contains("4 de 6") && words(v).contains("1% (mín. 6%)"));
+            value(v,"plan-state","Disponível");
             value(v,"plan-checks","3");
             assertNull(v.findViewWithTag("plan-group-state"));
-            capture.write(v,"plan-calibration");
-            assertTrue(v.findViewWithTag("plan-conversations").performClick());
+            capture.write(v,"plan-samples");
+            NativeRender.press(v.findViewWithTag("plan-details"));
+            assertNull(v.findViewWithTag("plan-state"));
             value(v,"plan-rest","9%");
-            capture.write(v,"plan-conversations");
+            a.dialog.dismiss();
             db.execSQL("INSERT INTO attribution_v2 VALUES(?,?,?,0,'validating',6,1,0,2,0,0)",
                 new Object[]{t-300,t,t+3600});
-            assertTrue(v.findViewWithTag("plan-calibration").performClick());
-            value(v,"plan-group-state","Em validação");
+            v = sheet(a);
+            details(v);
+            value(v,"plan-group-state","Em análise");
             value(v,"plan-group-train","6");
             value(v,"plan-group-checks","1 de 3");
             value(v,"plan-group-excluded","2");
-            value(v,"plan-state","Ativo");
-            assertTrue(words(v).contains("Tarefas isoladas"));
-            assertFalse(words(v).contains("Bot Chat") || words(v).contains("Oculto"));
+            value(v,"plan-state","Disponível");
+            assertTrue(words(v).contains("Tarefas individuais"));
+            assertFalse(words(v).contains("Oculto"));
             capture.write(v,"plan-group");
-            assertTrue(v.findViewWithTag("plan-conversations").performClick());
+            a.dialog.dismiss();
             db.execSQL("DELETE FROM attribution_v2");
             db.execSQL("DELETE FROM calibration");
-            assertTrue(v.findViewWithTag("plan-calibration").performClick());
-            assertTrue(words(v).contains("Sem amostras"));
+            v = sheet(a);
+            clean(v);
+            assertNull(v.findViewWithTag("plan-details"));
+            assertNull(v.findViewWithTag("plan-calibration"));
+            value(v,"plan-observed","11%");
             a.dialog.dismiss();
 
             a.p = new Pace();
@@ -251,29 +287,37 @@ public final class PlanUseChecks {
             db.execSQL("INSERT INTO attribution_v2 VALUES(?,?,?,0,'active',6,4,1,0,0,1)," +
                 "(?,?,?,1,'unstable',0,0,0,1,1,0)",new Object[]{t-300,t,t+3600,t-300,t,t+1800});
             v = sheet(a);
-            assertTrue(v.findViewWithTag("plan-calibration").performClick());
-            value(v,"plan-group-state","Ativa");
+            details(v);
+            value(v,"plan-group-state","Disponível");
             value(v,"plan-group-assigned","1");
-            assertNull(v.findViewWithTag("plan-group-reason"));
             assertTrue(v.findViewWithTag("plan-short").performClick());
-            value(v,"plan-group-state","Instável");
+            value(v,"plan-group-state","Estimativas divergentes do uso medido");
             value(v,"plan-group-disagreements","1");
             assertNull(v.findViewWithTag("plan-group-assigned"));
-            assertFalse(words(v).contains("Sem amostras"));
+            clean(v);
             capture.write(v,"plan-group-blocked");
             for (String reason : new String[]{"coverage","ambiguous","unidentified","insufficient","no_activity","collecting"}) {
-                db.execSQL("UPDATE attribution_v2 SET reason=?,disagreements=0,excluded=0 WHERE short=1",new Object[]{reason});
+                db.execSQL("UPDATE attribution_v2 SET reason=?,disagreements=0,excluded=0,train=1 WHERE short=1",new Object[]{reason});
                 assertTrue(v.findViewWithTag("plan-week").performClick());
                 assertTrue(v.findViewWithTag("plan-short").performClick());
-                if (reason.equals("collecting")) {
-                    value(v,"plan-group-state","Em treino");
-                    assertNull(v.findViewWithTag("plan-group-reason"));
-                    assertTrue(words(v).contains("Blocos de treino · 15 min"));
-                    assertFalse(words(v).contains("Cada bloco reúne"));
-                } else assertNotNull(v.findViewWithTag("plan-group-reason"));
-                assertFalse(words(v).contains(reason) || words(v).contains("Bot Chat") || words(v).contains("Oculto"));
+                assertNotNull(v.findViewWithTag("plan-group-state"));
+                assertTrue(words(v).contains("Períodos de 15 min"));
+                assertFalse(words(v).contains(reason) || words(v).contains("Oculto"));
+                clean(v);
             }
-            value(v,"plan-group-train","0 de 6");
+            value(v,"plan-group-train","1 de 6");
+            db.execSQL("UPDATE attribution_v2 SET train=0,reason='coverage' WHERE short=1");
+            NativeRender.press(v.findViewWithTag("plan-week"));
+            NativeRender.press(v.findViewWithTag("plan-short"));
+            assertNull(v.findViewWithTag("plan-details"));
+            assertTrue(words(v).contains("Sincronize novamente"));
+            db.execSQL("UPDATE attribution_v2 SET reason='collecting' WHERE short=1");
+            NativeRender.press(v.findViewWithTag("plan-week"));
+            NativeRender.press(v.findViewWithTag("plan-short"));
+            assertNull(v.findViewWithTag("plan-details"));
+            assertNull(v.findViewWithTag("plan-group-state"));
+            assertFalse(words(v).contains("Sincronize novamente"));
+            value(v,"plan-observed","4%");
             a.dialog.dismiss();
             a.s.planProvider = "anthropic";
             v = sheet(a);
@@ -284,9 +328,9 @@ public final class PlanUseChecks {
             value(v,"plan-observed","4%");
             value(v,"plan-assigned","0,5%");
             value(v,"plan-rest","3,5%");
-            assertTrue(v.findViewWithTag("plan-calibration").performClick());
+            assertNull(v.findViewWithTag("plan-details"));
             assertTrue(v.findViewWithTag("plan-short").isSelected());
-            assertTrue(words(v).contains("Calibração indisponível"));
+            clean(v);
             a.dialog.dismiss();
 
             a.five = new FiveHour.Result(t-1,t,96,false,"",history,new TreeMap<>(),Collections.emptySet());
@@ -297,13 +341,13 @@ public final class PlanUseChecks {
             assertNull(v.findViewWithTag("plan-short"));
             assertNull(v.findViewWithTag("plan-bar"));
             assertNull(v.findViewWithTag("plan-rest"));
-            assertTrue(words(v).contains("Estimativas acima da leitura"));
+            assertTrue(words(v).contains("Estimativas acima do uso medido"));
             a.dialog.dismiss();
             db.execSQL("UPDATE ledger SET pp=NULL WHERE id='a'");
             v = sheet(a);
-            value(v,"plan-assigned","—");
-            value(v,"plan-rest","1%");
-            value(v,"plan-missing","3");
+            assertNull(v.findViewWithTag("plan-assigned"));
+            assertNull(v.findViewWithTag("plan-rest"));
+            value(v,"plan-missing","3 sem estimativa");
             assertFalse(words(v).contains("Bot Chat"));
             a.dialog.dismiss();
             a.five = null;
@@ -311,10 +355,11 @@ public final class PlanUseChecks {
             a.p.add(t-1200,20,t+3600);
             a.p.add(t,31,t+3600);
             v = sheet(a);
-            assertTrue(words(v).contains("Leituras parciais"));
+            assertTrue(words(v).contains("Leituras incompletas"));
             assertNull(v.findViewWithTag("plan-bar"));
             assertNull(v.findViewWithTag("plan-rest"));
             a.dialog.dismiss();
+            a.s.pref.edit().putString(one,"Bot Chat · Revisão dos horários e das atividades da feira de ciências").apply();
             routines(a,t,capture);
             a.p = new Pace();
             a.p.add(t,31,t+3600);
@@ -327,7 +372,6 @@ public final class PlanUseChecks {
             a.p = saved;
             a.five = five;
             a.s.planProvider = provider;
-            a.bridgeVersion = version;
             db.endTransaction();
             a.s.pref.edit().remove(one).remove(two).remove(three).apply();
         }

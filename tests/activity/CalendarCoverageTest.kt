@@ -19,11 +19,12 @@ class CalendarCoverageTest {
         for (t in start..start + 3300 step 300L) p.add(t, 7.0, reset)
         val fresh = Screen.Day(p, day, p.t + 900)
         assertTrue(fresh.ongoing) // clock hour changed; the last sample is still fresh
-        assertEquals("Em andamento · até 00:55", fresh.note(time = ::clock))
+        assertEquals("Até 00:55", fresh.note(time = ::clock))
         assertEquals(0.0, fresh.total, 0.0)
         val stale = Screen.Day(p, day, p.t + 901)
         assertFalse(stale.ongoing)
         assertEquals(Pace.Cause.LATE, stale.issue?.cause)
+        assertEquals("Última leitura às 00:55", stale.note(time = ::clock))
         assertEquals(Pace.Cause.END, Screen.Day(p, day, end).issue?.cause)
         // Same distinction for the interval-count fallback, independent of plan data.
         assertNull(fresh.boundary(start, p.t))
@@ -88,8 +89,8 @@ class CalendarCoverageTest {
         p.add(end + 900, 7.0, reset)
         val before = Screen.Day(p, day, p.t)
         val after = Screen.Day(p, day + 1, p.t)
-        assertEquals("Parcial · sem leituras de 23:50 a 24:00", before.note(time = ::clock))
-        assertEquals("Parcial · sem leituras de 00:00 a 00:10", after.note(time = ::clock))
+        assertEquals("Sem leituras: 23:50–24:00", before.note(time = ::clock))
+        assertEquals("Sem leituras: 00:00–00:10", after.note(time = ::clock))
         assertEquals(1.0, after.total, 0.0)
     }
 
@@ -188,7 +189,7 @@ class CalendarCoverageTest {
         p.add(start + 3000, 9.0, p.reset)
         val mixed = Screen.Day(p, day, p.t)
         assertEquals(Pace.Cause.GAP, mixed.issue?.cause)
-        assertTrue(mixed.note(time = ::clock)!!.contains("Renovação sem fechamento"))
+        assertEquals("Sem leituras: 00:15–00:50", mixed.note(time = ::clock))
         assertEquals(4.0, mixed.total, 0.0)
 
         val q = Pace()
@@ -210,10 +211,10 @@ class CalendarCoverageTest {
         p.add(start + 2100, 0.0, reset + 1)
         val prefix = Screen.Day(p, day, start + 300)
         assertEquals(1.0, prefix.total, 0.0)
-        assertEquals("Em andamento · até 00:05", prefix.note(time = ::clock))
+        assertEquals("Até 00:05", prefix.note(time = ::clock))
         assertEquals(19.0, Screen.Day(p, day, start + 1799).total, 0.0)
         assertEquals(93.125, Screen.Day(p, day, start + 1800).total, 0.0)
-        assertEquals("Em andamento · até 00:35\nRenovação sem fechamento · 00:30–00:35 · mínimo medido",
+        assertEquals("Até 00:35",
             Screen.Day(p, day, p.t).note(time = ::clock))
         val expiring = Pace().apply { add(start, 0.0, start + 600); add(start + 300, 1.0, start + 600) }
         assertEquals(Pace.Cause.EXPIRED, Screen.Day(expiring, day, start + 600).issue?.cause)

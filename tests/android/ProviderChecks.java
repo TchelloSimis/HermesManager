@@ -133,7 +133,18 @@ final class ProviderChecks {
         Explore plot=a.body.findViewWithTag("activity-hours");assertNotNull(plot);
         assertEquals(.75,plot.amount(NOW-3600),.000001);n.frame("claude-cost");
         a.go(3);NativeRender.settle();StringBuilder details=new StringBuilder();NativeRender.collect(a.body,new ArrayList<>(),details);
-        assertTrue(details.toString(),details.toString().contains("Uso do plano") && details.toString().contains("calibrado"));
+        assertTrue(details.toString(),details.toString().contains("Uso do plano"));
+        android.view.View entry=NativeRender.find(a.body,"Uso do plano");
+        assertNotNull(entry);
+        PlanUseChecks.clean(entry);
+        NativeRender.press(entry);
+        android.view.View sheet=a.dialog.findViewById(android.R.id.content);
+        PlanUseChecks.clean(sheet);
+        PlanUseChecks.value(sheet,"plan-observed","1%");
+        PlanUseChecks.value(sheet,"plan-assigned","0,8%");
+        PlanUseChecks.value(sheet,"plan-rest","0,3%");
+        assertNull(sheet.findViewWithTag("plan-details"));
+        a.dialog.dismiss();NativeRender.settle();
         a.metric=-1;a.go(0);NativeRender.settle();
         System.out.println("Claude costs + request clipboard PASS "+n.profile);
         // Separate installations: retire only this temporary fixture's database.

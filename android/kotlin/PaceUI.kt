@@ -14,7 +14,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import java.util.function.IntConsumer
 
 /** Native surfaces shared by the four destinations. */
 object PaceUI {
@@ -103,23 +102,6 @@ object PaceUI {
         return title
     }
 
-    @JvmStatic fun choice(a: Main, name: String, options: Array<String>, selected: Int, fn: IntConsumer) {
-        val col = a.box(false)
-        options.forEachIndexed { index, label ->
-            val chosen = index == selected
-            val item = a.label(if (chosen) "✓   $label" else label, 16, if (chosen) a.accent else a.fg)
-            item.isSelected = chosen
-            item.setPadding(a.dp(12), a.dp(6), a.dp(12), a.dp(6))
-            if (chosen) weight(item, 620)
-            a.touch(item, if (chosen) a.soft else Color.TRANSPARENT, 16) {
-                a.dialog?.dismiss()
-                fn.accept(index)
-            }
-            col.addView(item, -1, -2)
-        }
-        sheet(a, name, col)
-    }
-
     const val INVITE_REQUEST = "Configure a ponte do Hermes Manager neste computador. " +
         "Em https://github.com/TchelloSimis/HermesManager/releases/latest baixe o ZIP de fontes HermesManager-X.Y.Z-sources.zip e SHA256SUMS da mesma release estável (substitua X.Y.Z pela versão, sem o v). " +
         "Confira o SHA-256 do ZIP antes de extraí-lo com segurança em uma pasta privada nova. Se algo não conferir, pare. " +
@@ -137,16 +119,12 @@ object PaceUI {
     }
 
     @JvmStatic fun start(a: Main, linked: Boolean) {
-        a.space(36)
-        val logo = ImageView(a)
-        logo.setImageResource(if (linked) R.drawable.ic_bar_chart else R.mipmap.pace)
-        if (linked) {
-            logo.setColorFilter(a.accent)
-            logo.setPadding(a.dp(16), a.dp(16), a.dp(16), a.dp(16))
-            logo.background = a.shape(a.soft, 28)
+        a.space(28)
+        if (!linked) {
+            val logo = ImageView(a).apply { setImageResource(R.mipmap.pace) }
+            a.body.addView(logo, a.dp(76), a.dp(76))
+            a.space(18)
         }
-        a.body.addView(logo, a.dp(76), a.dp(76))
-        a.space(18)
         val title = when {
             !linked -> "Conectar ao computador"
             a.s.planProvider == "none" -> "Só atividade"
@@ -157,30 +135,22 @@ object PaceUI {
         Screen.center(a, a.body, title, 24, a.fg).isAccessibilityHeading = true
         if (!linked) {
             Controls.command(a, "Copiar pedido para o Hermes", true) { copyRequest(a) }
-            a.space(18)
-            val divider = View(a)
-            divider.setBackgroundColor(a.tint)
-            a.body.addView(divider, -1, a.dp(1))
-            a.space(12)
+            a.space(6)
             Controls.command(a, "Escolher arquivo de vínculo", false, a::pair)
             Controls.command(a, "Como vincular", false) {
                 a.explain("Vínculo com o computador",
                     "1. Conecte o celular e o computador ao Tailscale.\n\n" +
-                        "2. Envie o pedido ao Hermes do computador e aprove a instalação.\n\n" +
+                        "2. Se ainda não tiver o arquivo, envie o pedido ao Hermes do computador e confirme a instalação.\n\n" +
                         "3. Transfira o pair.json em privado e selecione-o no app. " +
                         "Apague a cópia após a sincronização. Nunca envie o convite pelo chat.")
             }
         } else {
             if (a.s.planProvider == "anthropic") Screen.center(a, a.body, "Use o Claude Code ou informe o saldo no computador.", 15, a.muted)
-            if (!a.busy) Controls.command(a, "Sincronizar agora", true) { a.request("sync") }
-            if (a.s.epoch > 0) Controls.command(a, "Ver atividade", false) { a.go(1) }
+            val activityOnly = a.s.planProvider == "none" && a.s.epoch > 0
+            if (activityOnly) Controls.command(a, "Ver atividade", true) { a.go(1) }
+            if (!a.busy) Controls.command(a, "Sincronizar agora", !activityOnly) { a.request("sync") }
+            if (!activityOnly && a.s.epoch > 0) Controls.command(a, "Ver atividade", false) { a.go(1) }
         }
     }
 
-    @JvmStatic fun signals(a: Main): String {
-        val attempts = a.s.attempts
-        if (attempts == 0L) return "Sem atividade"
-        val text = if (attempts == 1L) "1 tentativa registrada" else "${ActivityRows.count(attempts)} tentativas registradas"
-        return if (a.s.observed > 0) "$text · ${a.date(a.s.observed, "dd/MM HH:mm")}" else text
-    }
 }

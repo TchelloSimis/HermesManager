@@ -59,25 +59,59 @@ public class WeeklySegmentsTest {
             float x = grid.left + grid.step*(i/7+.5f), y = grid.top + grid.row*(i%7+.5f);
             float corner = .51f*(grid.step/2-a.dp(1.5f)-1.8f);
             assertEquals(a.accent,image.getPixel((int)x,(int)y));
-            assertNotEquals(a.accent,image.getPixel((int)(x+corner),(int)(y-corner)));
+            // An ordinary change of cycle has no corner symbol or partial outline.
+            assertEquals(a.accent,image.getPixel((int)(x+corner),(int)(y-corner)));
             assertEquals(a.accent,image.getPixel((int)(x-corner),(int)(y-corner)));
         } finally { image.recycle(); }
-        assertTrue(grid.getStateDescription().toString().contains("mínimo medido"));
-        assertTrue(grid.getStateDescription().toString().contains("Renovação sem fechamento"));
+        String spoken = grid.getStateDescription().toString();
+        assertTrue(spoken,spoken.contains("pelo menos 12%"));
         View legend = a.body.findViewWithTag("calendar-legend");
-        assertTrue(legend.getContentDescription().toString().contains("Renovação"));
         StringBuilder keys = new StringBuilder(); collect(legend,new ArrayList<>(),keys);
-        assertTrue(keys.toString().contains("Renovação"));
         assertFalse(keys.toString().contains("Parcial"));
-        assertTrue(label(a.body,"hour-reading").contains("Renovação sem fechamento"));
-        // The 9% delta closes at 18:00, in the preceding hour.
-        assertTrue(label(a.body,"hour-reading").contains("mínimo medido na hora: 3% do plano"));
-        assertFalse(ActivityChecks.graph(a).describe(H-3600).contains("Renovação"));
-        assertTrue(a.body.findViewWithTag("activity-period").getContentDescription().toString().contains("Mínimo medido: 12%"));
+        assertTrue(keys.toString().contains("12%"));
+        // The 9% delta closes at 18:00, in the preceding hour. The two
+        // filtered estimates do not replace the plan's observed 3%.
+        String hour = label(a.body,"hour-reading");
+        assertTrue(hour,hour.contains("18:00–19:00") && hour.contains("2%") && hour.contains("≥ 3% do plano"));
+        Explore plot = ActivityChecks.graph(a);
+        assertFalse(plot.describe(H-3600).contains("≥"));
+        assertTrue(plot.getStateDescription().toString().contains("pelo menos 3%"));
+        View period = a.body.findViewWithTag("activity-period");
+        assertTrue(period.getContentDescription().toString().contains("pelo menos 12%"));
+        StringBuilder words = new StringBuilder(); collect(a.body,new ArrayList<>(),words);
+        assertTrue(words.toString().contains("≥ 12% do plano"));
+        assertTrue(a.body.findViewWithTag("hour-reading").getContentDescription().toString().contains("pelo menos 3%"));
         assertEquals("2%",label(a.body,"usage-total"));
         press(legend);
         TextView help = a.dialog.findViewById(android.R.id.message);
-        assertTrue(help.getText().toString().contains("mínimo medido"));
+        assertTrue(help.getText().toString().contains("12%"));
+        String all = words + spoken + period.getContentDescription() + legend.getContentDescription() + help.getText();
+        for (String retired : new String[]{"renovação", "mínimo medido", "em andamento"})
+            assertFalse(retired,all.toLowerCase(java.util.Locale.ROOT).contains(retired));
+    }
+
+    @Test public void oneBalanceIsNotDailyUsageAndZeroIsNotMissing() {
+        put(2,1.,0);
+        ActivityChecks.refresh(a,WEEKLY);
+        StringBuilder words = new StringBuilder(); collect(a.body,new ArrayList<>(),words);
+        assertTrue(words.toString().contains("1 intervalo"));
+        assertFalse(words.toString().contains("Sem dados por hora"));
+        assertNull(a.body.findViewWithTag("activity-hours"));
+        a.s.db.delete("ledger",null,null);
+        a.displayTime = MIDNIGHT + 600;
+        a.p.add(MIDNIGHT,37.,RESET);
+        ActivityChecks.refresh(a,WEEKLY);
+        View date = a.body.findViewWithTag("activity-period");
+        assertTrue(date.getContentDescription().toString().contains("Saldo de 63%"));
+        assertNull(a.body.findViewWithTag("activity-hours"));
+        a.p.add(a.now(),37.,RESET);
+        ActivityChecks.refresh(a,WEEKLY);
+        String reading = a.body.findViewWithTag("activity-period").getContentDescription().toString();
+        assertTrue(reading,reading.contains("0% do plano") && reading.contains("até 00:10"));
+        CalendarGrid grid = a.body.findViewWithTag("calendar");
+        assertTrue(grid.measured);
+        assertFalse(grid.partial((int)(DAY-grid.first)));
+        assertFalse(reading.contains("pelo menos"));
     }
 
     @Test public void dailySumMayExceedOneWindowEvenInOneRootAndHour() {
@@ -155,7 +189,15 @@ public class WeeklySegmentsTest {
         put(2,.5,0); put(37,.5,0);
         ActivityChecks.refresh(a,WEEKLY);
         StringBuilder words = new StringBuilder(); collect(a.body,new ArrayList<>(),words);
-        assertTrue(words.toString().contains("Parcial · sem leituras de 18:05 a 18:35"));
+        assertTrue(words.toString().contains("Sem leituras: 18:05–18:35"));
+        CalendarGrid grid = a.body.findViewWithTag("calendar");
+        assertTrue(grid.partial((int)(DAY-grid.first)));
+        assertTrue(grid.getStateDescription().toString().contains("18:05–18:35"));
+        assertTrue(words.toString().contains("Parcial"));
+        press(a.body.findViewWithTag("calendar-legend"));
+        TextView legend = a.dialog.findViewById(android.R.id.message);
+        assertTrue(legend.getText().toString().contains("23 de 24 h completas"));
+        a.dialog.dismiss(); settle();
         assertEquals(2.,new Screen.Day(a.p,DAY,NOW).total,0.);
         assertTrue(Double.isNaN(a.p.span(H,H+2400)));
         assertEquals("1%",label(a.body,"usage-total"));

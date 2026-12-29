@@ -234,8 +234,8 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
     fun hourState(): String {
         val series = activity ?: return ""
         val group = arrayOf("Conversas", "Agentes", "Rotinas", "Modelos")[series.period.filter]
-        val reading = if (a.hour < 0) "" else " · ${describe(from + a.hour * 3600L)}"
-        return "${series.unit} por hora · $group$reading. Ponto na base: sem dados. Traço: zero."
+        val reading = if (a.hour < 0) "${series.unit} por hora" else Screen.spoken(describe(from + a.hour * 3600L))
+        return "$group. $reading. Ponto na base: sem dados. Traço: zero."
     }
 
     fun amount(at: Long): Double {
@@ -473,20 +473,27 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
         return near.takeIf { abs(it.key - t) <= 900 }
     }
 
-    fun describe(t: Long): String {
-        if (activity != null) {
-            val now = a.now()
-            val amount = if (t >= now) "hora futura"
-                else activity.description(a, activity.hours.getOrNull(((t - from) / 3600).toInt()))
-            val end = minOf(t + 3600, to)
-            val notice = if (p.renewal(t, end, now) == null) "" else {
-                // The selected series may be estimated, filtered or in another unit.
-                val measured = p.calendarObserved(t / Pace.HOUR, now)
-                "\nRenovação sem fechamento" + if (measured.isFinite())
-                    " · mínimo medido na hora: ${a.number(measured)}% do plano" else ""
-            }
-            return "${a.date(t, "HH:mm")} – ${a.date(end, "HH:mm")} · $amount$notice"
+    // A barra pertence ao grupo e à métrica escolhidos. O plano é uma leitura independente.
+    internal fun hourLabel(t: Long, includeUnit: Boolean, compact: Boolean = false): String {
+        val series = requireNotNull(activity)
+        val now = a.now()
+        val row = series.hours.getOrNull(((t - from) / 3600).toInt())
+        val amount = when {
+            t >= now -> "Hora futura"
+            includeUnit -> series.description(a, row)
+            row == null -> "Sem dados"
+            else -> series.value(a, row, false)
         }
+        val end = minOf(t + 3600, to)
+        val until = if (end == to) "24:00" else a.date(end, "HH:mm")
+        val range = if (compact) a.date(t, "H'h'") else "${a.date(t, "HH:mm")}–$until"
+        val measured = if (p.renewal(t, end, now) != null) p.calendarObserved(t / Pace.HOUR, now) else Double.NaN
+        val plan = if (measured.isFinite()) "\n${Screen.minimum(a, measured)} do plano" else ""
+        return "$range · $amount$plan"
+    }
+
+    fun describe(t: Long): String {
+        if (activity != null) return hourLabel(t, true)
         var at = t
         val result: String
         if (t <= p.t) {
@@ -524,7 +531,12 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
         readout?.text = value
         selection?.visibility = if (t < 0) GONE else VISIBLE
         investigate?.visibility = if (!hours && inCycle(t)) VISIBLE else GONE
-        stateDescription = if (hours && t < 0) hourState() else value
+        stateDescription = when {
+            !hours -> value
+            t < 0 -> hourState()
+            else -> Screen.spoken(value)
+        }
+        if (hours) readout?.contentDescription = stateDescription
         invalidate()
         if (!hours && a.hasDock()) a.dock.updateBack()
     }
@@ -611,7 +623,7 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
         if (hours) {
             for (t in from until minOf(to, a.now()) step 3600L) {
                 points.add(t)
-                labels.add(describe(t))
+                labels.add(Screen.spoken(hourLabel(t, includeUnit = false, compact = true)))
             }
         } else {
             for (day in Screen.day(observedFrom)..Screen.day(p.t)) {
@@ -632,7 +644,15 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
             future.isEmpty() -> "Consumo por dia"
             else -> "Consumo e previsão"
         }
-        a.showDialog(a.alert().setTitle(title).setItems(labels.toTypedArray()) { _, i ->
+        val dialog = a.alert()
+        if (activity == null) dialog.setTitle(title) else {
+            val heading = a.box(false)
+            heading.setPadding(a.dp(24), a.dp(12), a.dp(24), a.dp(4))
+            heading.addView(a.label(title, 18, a.fg).apply { isAccessibilityHeading = true }, -1, -2)
+            heading.addView(a.label(activity.unit, 14, a.muted), -1, -2)
+            dialog.setCustomTitle(heading)
+        }
+        a.showDialog(dialog.setItems(labels.toTypedArray()) { _, i ->
             cursor = points[i]
             performClick()
         }.setNegativeButton("Fechar", null).create())

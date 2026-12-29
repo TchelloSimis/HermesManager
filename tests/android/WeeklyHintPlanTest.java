@@ -14,6 +14,7 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=35, qualifiers="pt-rBR-w320dp-h720dp-port-mdpi")
 @LooperMode(LooperMode.Mode.PAUSED)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 public class WeeklyHintPlanTest {
     private final NativeRender fixture = new NativeRender();
@@ -46,6 +47,47 @@ public class WeeklyHintPlanTest {
         return label == null ? null : label.getText().toString();
     }
 
+    private void expand() {
+        View sheet = a.dialog.findViewById(android.R.id.content);
+        View toggle = sheet.findViewWithTag("plan-split");
+        assertNotNull(toggle);
+        assertEquals("Recolhido",toggle.getStateDescription());
+        assertNull(value("plan-share"));
+        assertNull(value("plan-after"));
+        NativeRender.press(toggle);
+        assertEquals("Expandido",toggle.getStateDescription());
+    }
+
+    @Test public void oneLinePerEstimateUntilExpanded() throws Exception {
+        a.p.add(cut-300,20,cut+3600);
+        a.p.add(cut,30,cut+3600);
+        String[] titles = {"Preparar o roteiro da visita ao museu", "Organizar o laboratório",
+                "Planejar a semana", "Montar a lista de compras", "Conferir a inscrição"};
+        for (int i=0; i<titles.length; i++) {
+            String id=PaceFixture.id(i);
+            a.s.pref.edit().putString(ActivityRows.key("teste",id),titles[i]).apply();
+            add(cut-10,"chat",id,null,i==0 ? 1.5 : 0.2);
+        }
+        add(cut-60,"chat",PaceFixture.id(0),2.,2.);
+        add(cut+10,"chat",PaceFixture.id(0),null,.25);
+        PlanUse.show(a);NativeRender.settle();
+        View sheet=a.dialog.findViewById(android.R.id.content);
+        StringBuilder copy=new StringBuilder();
+        NativeRender.collect(sheet,new java.util.ArrayList<>(),copy);
+        for (String title:titles) assertTrue(copy.toString(),copy.toString().contains(title));
+        assertFalse(copy.toString(),copy.toString().contains("Sem confirmação"));
+        assertNull(value("plan-coverage"));
+        assertEquals("3,8%",value("plan-estimate"));
+        fixture.profile="320hint";
+        fixture.write(sheet,"collapsed");
+        expand();
+        assertEquals("1,5%",value("plan-pending"));
+        fixture.write(sheet,"expanded");
+        NativeRender.press(sheet.findViewWithTag("plan-split"));
+        assertNull(value("plan-after"));
+        assertEquals("3,8%",value("plan-estimate"));
+    }
+
     @Test public void provisionalPortionIsNotAnotherCharge() {
         a.p.add(cut-300,20,cut+3600);
         a.p.add(cut,30,cut+3600);
@@ -58,14 +100,15 @@ public class WeeklyHintPlanTest {
         PlanUse.show(a);
         assertEquals("10%",value("plan-observed"));
         assertEquals("3%",value("plan-assigned"));
-        assertEquals("—",value("plan-routines"));
+        assertNull(value("plan-routines"));
         assertEquals("7%",value("plan-rest"));
+        expand();
         assertEquals("3%",value("plan-share"));
-        assertEquals("1%",value("plan-included"));
+        assertEquals("3,5%",value("plan-estimate"));
         assertEquals("0,5%",value("plan-after"));
-        assertEquals("4%",value("plan-routine-provisional"));
-        assertEquals("1",value("plan-routine-missing"));
-        assertTrue(value("plan-routine-status").contains("parcial"));
+        assertEquals("4%",value("plan-routine-pending"));
+        assertEquals("1 de 2 sem estimativa",value("plan-routine-missing"));
+        assertEquals("Parcial",value("plan-routine-coverage"));
     }
 
     @Test public void mixedFamilyShowsOneAmountWithoutChangingTheMeter() {
@@ -77,9 +120,15 @@ public class WeeklyHintPlanTest {
         add(cut+1,"chat","a",null,.25);
         PlanUse.show(a);
         assertEquals("3,8%",value("plan-estimate"));
-        assertEquals("Provisória",value("plan-status"));
+        expand();
+        assertEquals("3%", value("plan-share"));
+        assertEquals("0,5%", value("plan-pending"));
+        assertEquals("0,3%", value("plan-after"));
+        assertNull(value("plan-rest"));
+        assertNull(value("plan-status"));
+        assertNull(a.dialog.findViewById(android.R.id.content).findViewWithTag("plan-calibration"));
         assertEquals("10%",value("plan-observed"));
-        assertEquals("—",value("plan-assigned"));
+        assertNull(value("plan-assigned"));
     }
 
     @Test public void newCycleCanShowOnlyPredictionsAndThenWithdrawThem() {
@@ -91,16 +140,18 @@ public class WeeklyHintPlanTest {
         PlanUse.show(a);
         assertEquals("2%",value("plan-after"));
         assertEquals("1%",value("plan-routine-after"));
-        assertEquals("1 de 1",value("plan-routine-count"));
+        assertNull(value("plan-routine-missing"));
+        assertEquals("0%", value("plan-before"));
+        assertEquals("Após a leitura",value("plan-coverage"));
         assertNull(value("plan-observed"));
         assertNull(value("plan-rest"));
-        assertEquals("—",value("plan-assigned"));
+        assertNull(value("plan-assigned"));
         a.s.db.execSQL("UPDATE ledger SET weekly_hint=NULL");
-        a.dialog.findViewById(android.R.id.content).findViewWithTag("plan-calibration").performClick();
-        a.dialog.findViewById(android.R.id.content).findViewWithTag("plan-conversations").performClick();
+        a.dialog.dismiss();
+        PlanUse.show(a);
         assertNull(value("plan-after"));
         assertNull(value("plan-routine-after"));
-        assertEquals("1",value("plan-missing"));
-        assertEquals("1",value("plan-routine-missing"));
+        assertEquals("1 sem estimativa",value("plan-missing"));
+        assertEquals("1 sem estimativa",value("plan-routine-missing"));
     }
 }

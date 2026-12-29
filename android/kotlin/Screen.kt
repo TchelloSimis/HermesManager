@@ -124,7 +124,13 @@ object Screen {
             heading.typeface = Typeface.create(Typeface.DEFAULT, 680, false)
             heading.letterSpacing = -.034f
             a.flex(head, heading)
-            if ((page == 0 || page == 2) && a.linked()) {
+            // Empty states already have a dedicated action in the body.
+            val refreshable = when (page) {
+                0 -> a.p.t > 0 || FivePanel.present(a)
+                2 -> a.online && a.job().isEmpty()
+                else -> false
+            }
+            if (refreshable && a.linked()) {
                 val refresh = PaceUI.icon(a, R.drawable.ic_refresh)
                 refresh.contentDescription = if (page == 0) "Atualizar saldo" else "Atualizar estado"
                 a.touch(refresh, a.panel, 24) { a.request(if (page == 0) "sync" else "status") }
@@ -137,7 +143,7 @@ object Screen {
             progress.setTextColor(a.accent)
             progress.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             if (a.progress.isEmpty()) progress.visibility = View.GONE
-            if (a.message.isNotEmpty() && page != 2 && !(page == 3 && a.linked())) {
+            if (a.message.isNotEmpty() && (!a.linked() || page !in 2..3)) {
                 a.line(a.message, 14).setTextColor(a.error)
             }
             when {
@@ -180,22 +186,16 @@ object Screen {
         "Saldo estimado · ${a.percent(a.s.estimatedLeft)} · ${a.date(a.s.estimatedAt, "dd/MM HH:mm")}"
     else "Saldo estimado indisponível"
 
-    @JvmStatic fun calibration(a: Main) {
+    private fun balanceDetails(a: Main) {
         val box = a.box(false)
-        fun line(text: String, size: Int, color: Int) = box.addView(a.label(text, size, color), -1, -2)
-        val status = a.s.estimateStatus
-        if (a.s.claudeCosts()) {
-            line(status.ifEmpty { "Aguardando leituras" }, 19, a.fg)
-            if (estimated(a)) line(estimate(a), 15, a.accent)
-            if (a.p.t > 0) line("Saldo observado · ${a.percent(a.p.left)} · ${instant(a, a.p.t)}", 15, a.muted)
-            PaceUI.sheet(a, "Consumo por sessão", box)
-            return
+        fun balance(label: String, amount: Double, at: Long) {
+            val caption = a.label("$label · ${a.date(at, "dd/MM HH:mm")}", 15, a.muted)
+            val value = PaceUI.weight(a.label(a.percent(amount), 19, a.fg), 620)
+            box.addView(SessionViews.pair(a, caption, value).apply { minimumHeight = a.dp(48) }, -1, -2)
         }
-        line(estimate(a), 19, a.fg)
-        line(PaceUI.signals(a), 14, a.muted)
-        if (status.isNotEmpty()) line(status, 15, a.muted)
-        if (a.p.t > 0) line("Saldo do plano · ${a.percent(a.p.left)} · ${instant(a, a.p.t)}", 15, a.fg)
-        PaceUI.sheet(a, "Estimativa de saldo", box)
+        if (estimated(a)) balance("Estimativa", a.s.estimatedLeft, a.s.estimatedAt)
+        balance("Leitura", a.p.left, a.p.t)
+        PaceUI.sheet(a, "Saldo", box)
     }
 
     @JvmStatic fun plan(a: Main) {
@@ -248,6 +248,7 @@ object Screen {
         note.addView(answer, -1, -2)
         a.touch(note, Color.TRANSPARENT, 18) { forecast(a) }
         note.contentDescription = "$title. $outlook" + (if (none) ". Sem previsão" else "") + ". Ver previsão e renovação"
+        SessionViews.action(note)
         a.space(8)
         if (FivePanel.present(a)) {
             // O seletor já mostra ambos os saldos; preserve o acesso à previsão semanal.
@@ -260,7 +261,7 @@ object Screen {
         if (estimated(a)) {
             val stamp = a.s.estimatedAt
             val time = a.date(stamp, if (day(stamp) == day(a.now())) "HH:mm" else "dd/MM HH:mm")
-            val linkEstimate = ActivityRows.link(a, "Saldo estimado · ${a.percent(a.s.estimatedLeft)} · $time  ›") { calibration(a) }
+            val linkEstimate = ActivityRows.link(a, "Saldo estimado · ${a.percent(a.s.estimatedLeft)} · $time  ›") { balanceDetails(a) }
             linkEstimate.contentDescription = estimate(a)
             a.body.addView(linkEstimate, -1, -2)
         }
@@ -399,7 +400,6 @@ object Screen {
         private val latest = if (p.t <= now) p.t else p.used.floorKey(now) ?: 0L
         internal val issue: Pace.Interruption?
         internal val renewal = p.renewal(first, cutoff, now)
-        private var renewedHours = 0
         internal val ongoing get() = (count > 0 || plateau != null) && now < end && issue == null
         internal val plateau: String?
 
@@ -418,8 +418,8 @@ object Screen {
                     closed++
                     // A plateau can cover an hour without a measurable delta.
                     val covered = initial <= at && latest >= close && p.interruption(at, close, now) == null
-                    if (covered && p.renewal(at, close, now) != null) renewedHours++
-                    else if (covered && (x.isFinite() || p.calendarHeld(at / Pace.HOUR))) complete++
+                    if (covered && p.renewal(at, close, now) != null) continue
+                    if (covered && (x.isFinite() || p.calendarHeld(at / Pace.HOUR))) complete++
                     else if (x.isFinite()) partial++
                     else if (covered && cut == null) cut = Pace.Interruption(Pace.Cause.GAP, at, close)
                 }
@@ -447,35 +447,23 @@ object Screen {
             else -> null
         }
 
-        internal fun note(time: (Long) -> String): String? {
-            val reset = renewal ?: return note(issue, latest, time)
-            val from = time(maxOf(first, reset.from))
-            val to = if (reset.to >= end) "24:00" else time(reset.to)
-            val warning = "Renovação sem fechamento · $from–$to" + if (count > 0) " · mínimo medido" else ""
-            return listOfNotNull(note(issue, latest, time), warning).joinToString("\n")
-        }
+        internal fun note(time: (Long) -> String) = note(issue, latest, time)
 
         internal fun note(cut: Pace.Interruption?, last: Long, time: (Long) -> String): String? {
-            if (cut == null) return if (now < end) "Em andamento · até ${time(last)}" else null
+            if (cut == null) return if (now < end && last in first..now) "Até ${time(last)}" else null
             val from = time(maxOf(first, cut.from))
             val to = if (cut.to >= end) "24:00" else time(cut.to)
-            val reason = when (cut.cause) {
-                Pace.Cause.START -> "histórico desde $to"
-                Pace.Cause.GAP -> "sem leituras de $from a $to"
-                Pace.Cause.LATE -> if (last in first..now) "leitura atrasada · $from" else "sem leitura recente"
-                Pace.Cause.END -> if (last >= first) "última leitura às $from" else "sem leitura de fechamento"
-                Pace.Cause.EXPIRED -> "prazo vencido · $from–$to"
-                Pace.Cause.RENEWAL -> "renovação sem fechamento · $from–$to"
-                Pace.Cause.DEADLINE -> "mudança de prazo · $from–$to"
-                Pace.Cause.RESTART -> "reinício sem fechamento · $from–$to"
-                Pace.Cause.CORRECTION -> "correção do medidor · $from–$to"
+            return when (cut.cause) {
+                Pace.Cause.START -> "Leituras desde $to"
+                Pace.Cause.GAP -> "Sem leituras: $from–$to"
+                Pace.Cause.LATE, Pace.Cause.END -> if (last in first..now) "Última leitura às $from" else "Sem leitura recente"
+                Pace.Cause.RENEWAL -> null
+                else -> "Uso desconhecido: $from–$to"
             }
-            return "Parcial · $reason"
         }
 
         fun coverage(): String {
-            val result = "$complete de $closed h completas" +
-                if (renewedHours > 0) " · $renewedHours h com renovação" else ""
+            val result = "$complete de $closed h completas"
             return when (partial) {
                 0 -> result
                 1 -> "$result · 1 parcial"
@@ -483,15 +471,24 @@ object Screen {
             }
         }
 
+        internal fun amount(a: Main) = if (renewal != null || issue != null) minimum(a, total)
+            else ActivityRows.weekly(a, total)
+
         fun summary(a: Main): String = when {
             plateau != null -> plateau
             count == 0 -> "Sem leitura"
-            issue != null -> "${a.percent(total)} parcial"
-            renewal != null -> "Mínimo medido: ${a.percent(total)} · renovação"
-            ongoing -> "${a.percent(total)} · em andamento"
-            else -> a.percent(total)
+            else -> spoken(amount(a))
         }
     }
+
+    // A lower bound must not round up or combine two comparison signs.
+    internal fun minimum(a: Main, value: Double): String {
+        if (value > 0 && value < .1) return "> 0%"
+        val lower = java.math.BigDecimal.valueOf(value).setScale(1, java.math.RoundingMode.DOWN)
+        return "≥ ${a.number(lower.toDouble())}%"
+    }
+
+    internal fun spoken(label: String) = label.replace("≥ ", "pelo menos ").replace("> ", "mais de ")
 
     @JvmStatic fun activity(a: Main) {
         val today = day(a.now())
@@ -526,21 +523,27 @@ object Screen {
         card.setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10))
         // O pager não cria uma seleção para um ciclo ainda sem leitura.
         if (a.scope != DAY) {
-            if (a.scope == CYCLE && a.p.t > 0) {
-                center(a, card, ActivityRows.deltaLabel(a), 22, a.fg)
-                val prefix = if (from == a.p.t) "Leitura · " else a.date(from, "dd/MM HH:mm") + " a "
-                center(a, card, prefix + a.date(a.p.t, "dd/MM HH:mm"), 14, a.muted)
+            val title = when (a.scope) {
+                ALL -> "Histórico com data"
+                UNDATED -> "Sem data"
+                else -> "Ciclo atual"
+            }
+            val detail = if (a.scope == CYCLE && a.p.t > 0) {
+                val delta = ActivityRows.delta(a)
+                val amount = if (delta.isFinite()) "${ActivityRows.weekly(a, delta)} do plano" else ActivityRows.deltaLabel(a)
+                val last = a.date(a.p.t, "dd/MM HH:mm")
+                val dates = if (from == a.p.t) last else "${a.date(from, "dd/MM HH:mm")} a $last"
+                center(a, card, amount, 19, a.fg)
+                center(a, card, "$title · $dates", 14, a.muted)
+                "$title. $amount. $dates"
             } else {
-                val label = when (a.scope) {
-                    ALL -> "Histórico com data"
-                    UNDATED -> "Sem intervalo confirmado"
-                    else -> "Sem ciclo medido"
-                }
+                val label = if (a.scope == CYCLE) "$title · sem leitura" else title
                 center(a, card, label, 18, a.fg)
+                label
             }
             card.addView(ActivityRows.link(a, "Ver dia   ›") { choose(a, a.day) }, -1, -2)
             a.touch(card, a.panel, 28) { period(a) }
-            card.contentDescription = "Alterar período"
+            card.contentDescription = "$detail. Alterar período"
             return
         }
         val grid = a.body.findViewWithTag<CalendarGrid>("calendar")
@@ -552,25 +555,46 @@ object Screen {
         val samples = a.p.used.subMap(from, true, minOf(until, stats.now + 1).coerceAtLeast(from), false)
         val single = if (samples.size == 1) samples.firstEntry() else null
         val sum = when {
-            stats.count > 0 && stats.renewal != null -> "Mínimo medido: ${a.number(stats.total)}% do plano"
-            stats.count > 0 -> "${a.number(stats.total)}% do plano"
+            stats.count > 0 -> "${stats.amount(a)} do plano"
+            samples.isEmpty() && grid != null && !grid.measured && (grid.intervals.getOrNull(i) ?: 0) > 0 ->
+                grid.intervalLabel(i)
             samples.isEmpty() -> "Sem leitura do plano"
-            single != null -> "Saldo · ${a.number(100 - single.value)}%"
+            single != null -> "Saldo de ${a.number(100 - single.value)}%"
             stats.plateau != null -> stats.plateau
             else -> "Leituras isoladas"
         }
-        val dayAmount = center(a, middle, sum, if (stats.count > 0) 19 else 16, a.fg)
-        dayAmount.contentDescription = if (stats.count > 0) "$sum observado no dia" else sum
+        val coverage = grid?.takeIf { i in it.days.indices }?.coverage(i) ?: when {
+            stats.count > 0 || samples.size > 1 -> stats.note { a.date(it, "HH:mm") }
+            else -> null
+        }
+        val time = when {
+            stats.count == 0 && single != null -> a.date(single.key, "HH:mm")
+            coverage != null && stats.ongoing -> coverage.lowercase(Main.PT)
+            else -> null
+        }
+        val dayAmount = a.label(sum, if (stats.count > 0) 19 else 16, a.fg)
         dayAmount.typeface = Typeface.create(Typeface.DEFAULT, 650, false)
+        dayAmount.gravity = Gravity.CENTER
         dayAmount.setPadding(0, 0, 0, 0)
-        var subtitle = a.date(from, "EEE, d MMM")
-        if (stats.count == 0 && single != null) subtitle += " · ${a.date(single.key, "HH:mm")}"
-        center(a, middle, subtitle, 14, a.muted).accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        // Let the amount use the full width rather than break a number between the arrows.
+        val room = a.dp(minOf(506, a.width() - if (a.narrow()) 32 else 40) - 28 - 96 - 8)
+        val wide = dayAmount.paint.measureText(sum) > room
+        (if (wide) card else middle).addView(dayAmount, -1, -2)
+        val date = a.date(from, "EEE, d MMM").replace(".", "").replaceFirstChar { it.uppercaseChar() }
+        val caption = center(a, middle, date, 14, if (wide) a.fg else a.muted)
+        if (time != null) {
+            val full = "$date · $time"
+            caption.text = if (caption.paint.measureText(full) <= room) full else "$date\n$time"
+        }
         // One period entry, on the date itself. No second date control above the calendar.
+        dayAmount.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        caption.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        middle.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         middle.minimumHeight = a.dp(48)
         middle.gravity = Gravity.CENTER
         middle.tag = "activity-period"
-        middle.contentDescription = "$subtitle. $sum. Alterar período"
+        val spokenDate = a.date(from, "EEEE, d 'de' MMMM")
+        middle.contentDescription = "$spokenDate${time?.let { ", $it" }.orEmpty()}. ${spoken(sum)}. Alterar período"
         a.touch(middle, Color.TRANSPARENT, 14) { period(a) }
         for (dir in intArrayOf(-1, 1)) {
             val b = a.button(if (dir < 0) "‹" else "›", false) { choose(a, a.day + dir) }
@@ -586,27 +610,26 @@ object Screen {
             if (dir < 0) a.flex(control, middle)
         }
         card.addView(control, -1, -2)
-        val coverage = grid?.takeIf { i in it.days.indices }?.coverage(i) ?: when {
-            stats.count > 0 || samples.size > 1 -> stats.note { a.date(it, "HH:mm") }
-            else -> null
-        }
-        if (coverage != null) center(a, card, coverage, 13, a.muted)
+        if (coverage != null && !stats.ongoing) center(a, card, coverage, 13, a.muted)
         if (selected == null) return
         val hours = Explore(a, selected)
         if (selected.plottable) {
-            if (a.hour < 0) center(a, card, selected.unit, 13, a.muted)
+            val title = if (selected.partial && a.hour < 0) "${selected.unit} · parcial" else selected.unit
+            center(a, card, title, 13, a.muted)
             card.addView(hours, -1, a.dp(if (a.large()) 114 else 96))
             hours.legend(card)
-            if (selected.partial && a.hour < 0) center(a, card, "Dados parciais", 13, a.muted)
-        } else if (selected.total != null && !selected.untimed) {
-            center(a, card, "${selected.unit} · sem dados por hora", 13, a.muted)
+        } else if (a.hour < 0 && selected.total != null && !selected.untimed) {
+            val hasTotal = if (selected.metric == ActivityRows.WEEKLY) selected.shares && selected.total.displayShare.isFinite()
+                else selected.amount(selected.total).isFinite()
+            if (hasTotal) center(a, card, "Sem dados por hora", 13, a.muted)
         }
         if (a.hour >= 0) {
-            val reading = hours.describe(from + 3600L * a.hour)
+            val at = from + 3600L * a.hour
+            val reading = hours.hourLabel(at, includeUnit = !selected.plottable)
             val readout = center(a, card, reading, 15, a.accent)
             readout.tag = "hour-reading"
             readout.minimumHeight = a.dp(48)
-            readout.contentDescription = "$reading. Limpar filtro de hora"
+            readout.contentDescription = "${spoken(hours.describe(at))}. Limpar filtro de hora"
             a.touch(readout, Color.TRANSPARENT, 12) {
                 a.hour = -1
                 a.show()

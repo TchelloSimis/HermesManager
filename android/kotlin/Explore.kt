@@ -92,7 +92,7 @@ class Explore(@JvmField val a: Main, @JvmField val activity: ActivityRows.Select
         reading.accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         if (stack) panel.addView(reading, -1, -2) else a.flex(panel, reading)
         if (!hours) {
-            val open = ActivityRows.link(a, "Ver dia  →") {
+            val open = ActivityRows.link(a, "Ver dia", R.drawable.ic_chevron_end) {
                 if (inCycle(cursor)) Screen.choose(a, Screen.day(cursor))
             }
             panel.addView(open)

@@ -14,6 +14,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.annotation.DrawableRes
+import com.google.android.material.button.MaterialButton
 
 /** Native surfaces shared by the four destinations. */
 object PaceUI {
@@ -30,11 +32,34 @@ object PaceUI {
         box.addView(View(a), a.dp(n), a.dp(n))
     }
 
-    internal fun icon(a: Main, resource: Int) = ImageView(a).apply {
+    internal fun icon(a: Main, @DrawableRes resource: Int) = ImageView(a).apply {
         scaleType = ImageView.ScaleType.CENTER
         setImageResource(resource)
         setColorFilter(a.accent)
         SessionViews.action(this)
+    }
+
+    internal fun chevron(a: Main) = ImageView(a).apply {
+        setImageResource(R.drawable.ic_chevron_end)
+        setColorFilter(a.accent)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    // Keep the mark out of the spoken text. Only the vector mirrors its artwork.
+    internal fun endIcon(a: Main, label: TextView, @DrawableRes resource: Int) {
+        val size = a.dp(20)
+        if (label is MaterialButton) {
+            label.iconGravity = MaterialButton.ICON_GRAVITY_TEXT_END
+            label.iconSize = size
+            label.iconPadding = a.dp(6)
+            label.iconTint = label.textColors
+            label.setIconResource(resource)
+        } else {
+            val mark = checkNotNull(a.getDrawable(resource)).mutate()
+            mark.setBounds(0, 0, size, size)
+            mark.setTintList(label.textColors)
+            label.setCompoundDrawablesRelative(null, null, mark, null)
+        }
     }
 
     /** Refresh this sheet only. Coalesce deadlines crossed together; never start a sync. */

@@ -10,16 +10,21 @@ Copyright (c) Microsoft Corporation. [MIT](https://github.com/microsoft/onnxrunt
 - `LICENSE`: `2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c`
 - `ThirdPartyNotices.txt`: `d8696258afcf9df7827a5e01d6b6d55ee9b461b4e82020f5f48242deb9cc2270`
 
-## Google Material Symbols Rounded
+## Ícones da interface · Tchello Icons 0.2.2
 
-[Google, Material Design Icons](https://github.com/google/material-design-icons/tree/master/symbols/web), Apache License 2.0. Os caminhos SVG de `materialsymbolsrounded/<nome>_fill1_24px.svg` foram adaptados para VectorDrawable (`android/res/drawable/ic_*.xml`). `android/kotlin/FamilyGlyph.kt` adapta os desenhos e as poses de Tchello Icons 0.1.1 para Canvas. A engrenagem da família (`campus_md_settings`) e os controles de fechar e atualizar (`campus_md_close` e `campus_md_refresh`) derivam de [Google Material Icons](https://github.com/google/material-design-icons), sob a mesma licença. Não é necessário baixar a fonte. SHA-256 dos SVGs de referência da série Rounded (o antigo `settings` não é mais o ícone do dock):
+- **Material Icons Rounded** (AndroidX Compose Material Icons 1.7.8, Google): Ajustes, fechar e atualizar. Copyright 2025 The Android Open Source Project.
+- **Material Symbols Rounded** (Google): velocímetro, barras e servidor, além das [setas, controles de expansão e abertura de links](https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web).
+
+As adaptações normalizam as curvas na grade de 24 unidades. `android/kotlin/FamilyGlyph.kt` anima as partes de cada ícone da barra de navegação em Canvas. Os controles estáticos usam VectorDrawable em `android/res/drawable/ic_*.xml`.
+
+SHA-256 dos SVGs históricos de referência, não dos arquivos atuais. A engrenagem `settings` foi substituída pela de Material Icons Rounded:
 
 - `bar_chart`: `4dcae612430829a14c5d91da7bd304ff8465e29f93b057123f4d8618d54fde00`
 - `dns`: `3d8a31dd33867807e7f20f7f0bbeef7c59fc66ce69077b97a65797f2f065f7ab`
 - `settings`: `349d48c9515c5cc92bfd22fc5cab61a6d9b90e680825edfa5f77e15f4b2265ef`
 - `speed`: `c035590107335c6201c7be22e5d0a31104267e7e1cfee3f85864ad9838e15f6b`
 
-[Licença Apache 2.0](https://github.com/google/material-design-icons/blob/master/LICENSE) incluída em `res/raw/material_license.txt`: `58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd`.
+As duas coleções usam a [Licença Apache 2.0](android/res/raw/material_license.txt), incluída no aplicativo em `res/raw/material_license.txt`: `58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd`.
 
 ## Amazon Chronos-3 Mini (opcional)
 

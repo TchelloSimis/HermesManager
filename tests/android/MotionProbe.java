@@ -178,14 +178,16 @@ public final class MotionProbe {
         a.scroll.scrollTo(0,0);tick(2);
         send(ACTION_DOWN,x,y);send(ACTION_MOVE,x-w*.36f,y);tick(2);progress(.36f);send(ACTION_UP,x-w*.36f,y);
         check(d.settle!=null && d.settle.getDuration()==316,"swipe spring");
+        ValueAnimator swipe=d.tab(1).motion;
+        check(d.tab(1).playing() && d.tab(1).phase<.05f,"arrival on release");
         int frames=0;
         while(d.settle!=null && frames<26){
-            check(a.page==0 && d.tab(0).isSelected() && !d.tab(1).isSelected() && d.tab(1).motion==null,"arrival before confirmation");
+            check(a.page==0 && d.tab(0).isSelected() && !d.tab(1).isSelected(),"selection before settle");
+            check(d.tab(1).motion==swipe && d.tab(1).playing(),"swipe clock interrupted");
             tick(1);frames++;
         }
-        at(1);check(d.tab(1).playing() && d.tab(1).phase<.05f,"arrival on confirmation");
-        ValueAnimator swipe=d.tab(1).motion;
-        tick(50-frames);check(d.tab(1).motion==swipe && d.tab(1).phase>0,"single swipe arrival");
+        at(1);check(d.tab(1).playing() && d.tab(1).phase>.05f,"arrival delayed until settle");
+        tick(50-frames);check(d.tab(1).motion==swipe && d.tab(1).phase==1f && !d.tab(1).playing(),"single swipe arrival");
         int saved=a.dp(42);a.scroll.scrollTo(0,saved);saved=a.scroll.getScrollY();tick(2);
         tap(3);check(d.tab(3).playing() && !d.tab(1).playing() && d.settle!=null && a.page==1,"tap starts with page");
         tick(4);check(d.tab(3).playing() && d.active>1 && d.active<3 && d.tab(2).motion==null,"explicit response before settle");
@@ -209,12 +211,14 @@ public final class MotionProbe {
         tap(1);check(d.tab(1).playing(),"retap before new target");
         tap(0);check(!d.tab(1).playing(),"previous tab still moving");
         tick(48);at(0);retap(0);
-        // Interrupt an unconfirmed drag after release. Completing Back must not dispatch it.
+        // Back interrupts the released target without selecting it or replaying the origin.
         ValueAnimator plan=d.tab(0).motion,activity=d.tab(1).motion;
-        send(ACTION_DOWN,slot(0),base());send(ACTION_MOVE,slot(.74f),base());send(ACTION_UP,slot(.74f),base());
-        check(d.settle!=null && d.tab(1).motion==activity && a.page==0,"crossed without confirmation");
+        send(ACTION_DOWN,slot(0),base());send(ACTION_MOVE,slot(.74f),base());
+        check(d.tab(1).motion==activity && a.page==0,"arrival while dragging");
+        send(ACTION_UP,slot(.74f),base());
+        check(d.settle!=null && d.tab(1).motion!=activity && d.tab(1).playing() && a.page==0,"dock release");
         check(d.back(),"cancel pending swipe");d.settle.end();at(0);
-        check(d.tab(1).motion==activity && d.tab(0).motion==plan,"cancelled settle emitted arrival");
+        check(d.tab(1).motion==null && d.tab(1).phase==0f && d.tab(0).motion==plan,"cancelled settle emitted arrival");
         // A confirmed swipe with no remaining distance plays now, Back does not.
         send(ACTION_DOWN,slot(0),base());send(ACTION_MOVE,slot(1),base());
         check(!d.tab(1).playing() && a.page==0,"drag to exact destination");

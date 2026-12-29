@@ -1,5 +1,6 @@
 Hermes Manager
 Copyright 2026 TchelloSimis
 
-Includes adaptations of Google Material Symbols (Apache License 2.0).
+Includes adaptations of Google Material Icons Rounded (AndroidX) and
+Material Symbols Rounded (Apache License 2.0).
 See THIRD_PARTY.md for Android runtime notices and optional model attribution.

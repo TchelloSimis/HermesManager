@@ -242,7 +242,8 @@ object Screen {
         }
         val note = a.box(false)
         note.tag = "weekly-outlook"
-        val link = a.label("$title   ›", 14, a.fg)
+        val link = a.label(title, 14, a.fg)
+        PaceUI.endIcon(a, link, R.drawable.ic_chevron_end)
         val answer = a.label(outlook, if (a.narrow()) 19 else 22, ink)
         note.addView(link, -1, -2)
         note.addView(answer, -1, -2)
@@ -261,7 +262,8 @@ object Screen {
         if (estimated(a)) {
             val stamp = a.s.estimatedAt
             val time = a.date(stamp, if (day(stamp) == day(a.now())) "HH:mm" else "dd/MM HH:mm")
-            val linkEstimate = ActivityRows.link(a, "Saldo estimado · ${a.percent(a.s.estimatedLeft)} · $time  ›") { balanceDetails(a) }
+            val linkEstimate = ActivityRows.link(a, "Saldo estimado · ${a.percent(a.s.estimatedLeft)} · $time",
+                R.drawable.ic_chevron_end) { balanceDetails(a) }
             linkEstimate.contentDescription = estimate(a)
             a.body.addView(linkEstimate, -1, -2)
         }
@@ -284,7 +286,8 @@ object Screen {
         val cap = a.label(if (stale) "Saldo desatualizado" else "Saldo às ${a.date(a.p.t, "HH:mm")}",
             14, if (stale) a.error else a.muted)
         val available = a.dp(minOf(506, a.width() - if (a.narrow()) 32 else 40))
-        val need = maxOf(link.paint.measureText(link.text.toString()), answer.paint.measureText(answer.text.toString())).toInt() + a.dp(18)
+        val need = maxOf(link.paint.measureText(link.text.toString()) + link.compoundPaddingEnd,
+            answer.paint.measureText(answer.text.toString())).toInt() + a.dp(18)
         val width = big.paint.measureText(amount)
         val stack = a.large() || need + cap.paint.measureText(cap.text.toString()) > available || need + width * .76f > available
         val max = if (stack) available else available - need
@@ -541,7 +544,7 @@ object Screen {
                 center(a, card, label, 18, a.fg)
                 label
             }
-            card.addView(ActivityRows.link(a, "Ver dia   ›") { choose(a, a.day) }, -1, -2)
+            card.addView(ActivityRows.link(a, "Ver dia", R.drawable.ic_chevron_end) { choose(a, a.day) }, -1, -2)
             a.touch(card, a.panel, 28) { period(a) }
             card.contentDescription = "$detail. Alterar período"
             return
@@ -597,10 +600,8 @@ object Screen {
         middle.contentDescription = "$spokenDate${time?.let { ", $it" }.orEmpty()}. ${spoken(sum)}. Alterar período"
         a.touch(middle, Color.TRANSPARENT, 14) { period(a) }
         for (dir in intArrayOf(-1, 1)) {
-            val b = a.button(if (dir < 0) "‹" else "›", false) { choose(a, a.day + dir) }
-            b.background = a.shape(a.disk, 24)
-            b.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 30f)
-            b.setPadding(0, 0, 0, a.dp(3))
+            val b = PaceUI.icon(a, if (dir < 0) R.drawable.ic_chevron_start else R.drawable.ic_chevron_end)
+            a.touch(b, a.disk, 24) { choose(a, a.day + dir) }
             b.contentDescription = if (dir < 0) "Dia anterior" else "Dia seguinte"
             if ((dir > 0 && a.day >= today) || (dir < 0 && a.day <= earliest(a))) {
                 b.isEnabled = false

@@ -1,6 +1,6 @@
-// Tchello Icons 0.1.1 · family profile · Material Symbols (Apache 2.0) and original artwork.
-// Catalog SHA-256: 487278ff0a44a9c00603eebe2cae301ef446b04bc032f35c7f49e2ba1a621ee7
-// Keep the original path at rest. The caller owns time, selection, press and reduced motion.
+// Tchello Icons 0.2.2 · family profile · adapted for Canvas from original artwork
+// and Material Icons / Symbols (Apache 2.0). Catalog SHA-256: 93927e07e6b4c060ea2845e45dce91d81b6dac69299f22f4b0c92582cca74664
+// The caller owns the linear clock, selection, press and reduced motion.
 package br.com.tchello.pace
 
 import android.graphics.Canvas
@@ -10,12 +10,13 @@ import android.graphics.Path
 internal class FamilyGlyph(val slot: Int) {
     val durationMs: Int get() = durationMs(slot)
     private val layers = geometry(slot)
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val path = Path()
 
     @Suppress("UNUSED_PARAMETER") // No mirrored paths in this profile.
     fun draw(canvas: Canvas, sizePx: Float, color: Int, progress: Float, rtl: Boolean = false) {
         if (sizePx <= 0f) return
+        // At either endpoint use the untransformed master, even for the one-tooth turn.
         val t = if (progress > 0f && progress < 1f) progress else 0f
         val save = canvas.save()
         try {
@@ -23,24 +24,26 @@ internal class FamilyGlyph(val slot: Int) {
             canvas.scale(scale, scale)
             paint.color = color
             for (layer in layers) {
-                val angles = layer.angles
-                if (angles != null && t != 0f) canvas.rotate(sample(angles, t), 12f, 12f)
-                paint.style = if (layer.width == 0f) Paint.Style.FILL else Paint.Style.STROKE
-                paint.strokeWidth = layer.width
-                paint.strokeCap = layer.cap
-                paint.strokeJoin = Paint.Join.ROUND
                 layer.trace(path, t)
-                canvas.drawPath(path, paint)
+                val angles = layer.angles
+                if (angles == null || t == 0f) {
+                    canvas.drawPath(path, paint)
+                } else {
+                    val beforeTurn = canvas.save()
+                    canvas.rotate(sample(angles, t), 12f, 12f)
+                    canvas.drawPath(path, paint)
+                    canvas.restoreToCount(beforeTurn)
+                }
             }
         } finally {
             canvas.restoreToCount(save)
         }
     }
 
-    // One track per distinct coordinate curve. Interpolate in place, with no parsing during draw.
+    // Keep all contours of a layer in one winding fill. No parsing or allocation per frame.
     private class Layer(
-        val width: Float, val cap: Paint.Cap, val angles: FloatArray?,
-        private val ops: String, private val indices: IntArray, private val tracks: Array<FloatArray>
+        val angles: FloatArray?, private val ops: String,
+        private val indices: IntArray, private val tracks: Array<FloatArray>
     ) {
         private val values = FloatArray(tracks.size)
         fun trace(path: Path, t: Float) {
@@ -86,7 +89,7 @@ internal class FamilyGlyph(val slot: Int) {
         }
 
         private fun layerManagerSpeed0() = Layer(
-            0.0f, Paint.Cap.BUTT, null,
+            null,
             "MQQLQQLQQZMQQQQQQQQQQQQQQQQLZ",
             intArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 0, 1, 28, 29, 30, 29, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 41, 43, 41, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 56, 58, 56, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 36, 65, 34, 80, 32, 81, 29, 82, 29, 28, 29),
             layerManagerSpeed0Part0() +
@@ -187,7 +190,7 @@ internal class FamilyGlyph(val slot: Int) {
         )
 
         private fun layerManagerBarChart0() = Layer(
-            0.0f, Paint.Cap.BUTT, null,
+            null,
             "MQQLQQLQQLQQLZMQQLQQLQQLQQLZMQQLQQLQQLQQLZ",
             intArrayOf(0, 1, 2, 1, 3, 4, 5, 6, 5, 7, 5, 8, 5, 9, 3, 10, 2, 11, 0, 11, 12, 11, 13, 11, 14, 10, 1, 9, 1, 8, 1, 7, 1, 6, 14, 4, 13, 1, 12, 1, 0, 1, 15, 1, 16, 1, 17, 18, 19, 20, 19, 21, 19, 22, 19, 23, 17, 24, 16, 25, 15, 25, 26, 25, 27, 25, 28, 24, 29, 23, 29, 22, 29, 21, 29, 20, 28, 18, 27, 1, 26, 1, 15, 1, 30, 1, 31, 1, 32, 33, 34, 35, 34, 36, 34, 37, 34, 38, 32, 39, 31, 40, 30, 40, 41, 40, 42, 40, 43, 39, 44, 38, 44, 37, 44, 36, 44, 35, 43, 33, 42, 1, 41, 1, 30, 1),
             layerManagerBarChart0Part0() +
@@ -246,7 +249,7 @@ internal class FamilyGlyph(val slot: Int) {
         )
 
         private fun layerManagerDns0() = Layer(
-            0.0f, Paint.Cap.BUTT, null,
+            null,
             "MQQQQQQQQZMQQQQQQQQZMLQQLQQLQQLQQZMLQQLQQLQQLQQZ",
             intArrayOf(0, 1, 2, 1, 3, 4, 5, 6, 5, 7, 5, 8, 3, 9, 2, 10, 0, 10, 11, 10, 12, 9, 13, 8, 13, 7, 13, 6, 12, 4, 11, 1, 0, 1, 14, 15, 16, 15, 17, 18, 19, 20, 19, 21, 19, 22, 17, 23, 16, 24, 14, 24, 25, 24, 26, 23, 27, 22, 27, 21, 27, 20, 26, 18, 25, 15, 14, 15, 28, 29, 30, 29, 31, 29, 32, 33, 34, 35, 34, 28, 34, 36, 34, 37, 32, 38, 31, 39, 30, 39, 28, 39, 35, 39, 33, 38, 29, 37, 29, 36, 29, 28, 29, 35, 33, 33, 35, 29, 28, 29, 28, 40, 30, 40, 31, 40, 32, 41, 34, 42, 34, 43, 34, 34, 34, 44, 32, 45, 31, 46, 30, 46, 28, 46, 35, 46, 33, 45, 29, 44, 29, 34, 29, 43, 29, 42, 33, 41, 35, 40, 28, 40),
             layerManagerDns0Part0() +
@@ -307,7 +310,7 @@ internal class FamilyGlyph(val slot: Int) {
         )
 
         private fun layerCampusMdSettings0() = Layer(
-            0f, Paint.Cap.BUTT, floatArrayOf(0.0f, 1.112f, 4.174f, 8.776f, 14.51f, 20.964f, 27.73f, 34.398f, 40.557f, 45.799f, 49.714f, 51.891f, 52.449f, 54.191f, 56.724f, 59.008f, 60.0f),
+            floatArrayOf(0.0f, 1.112f, 4.174f, 8.776f, 14.51f, 20.964f, 27.73f, 34.398f, 40.557f, 45.799f, 49.714f, 51.891f, 52.449f, 54.191f, 56.724f, 59.008f, 60.0f),
             "MCLCLCLCLCLCLCLCLCLCCLCLCLCLCLCLCLCLCLCZMCCCCZ",
             intArrayOf(0, 1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 5, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 16, 27, 28, 29, 30, 31, 32, 33, 34, 35, 34, 36, 34, 37, 34, 38, 32, 39, 30, 40, 28, 41, 16, 42, 25, 43, 23, 44, 21, 45, 19, 46, 17, 47, 16, 48, 49, 50, 51, 52, 10, 53, 54, 46, 55, 56, 4, 57, 2, 57, 1, 57, 58, 56, 59, 46, 60, 53, 61, 52, 62, 50, 63, 48, 64, 47, 65, 46, 66, 45, 67, 44, 68, 43, 69, 42, 70, 41, 65, 40, 71, 39, 72, 38, 73, 37, 74, 75, 74, 76, 74, 77, 74, 78, 73, 79, 72, 80, 71, 81, 65, 82, 70, 83, 69, 84, 68, 85, 67, 86, 66, 87, 65, 88, 64, 89, 63, 90, 91, 92, 61, 86, 60, 3, 59, 0, 58, 0, 1, 93, 94, 95, 94, 96, 97, 96, 1, 96, 98, 95, 99, 93, 99, 100, 99, 101, 98, 101, 1, 101, 97, 100, 94, 93, 94),
             layerCampusMdSettings0Part0() +

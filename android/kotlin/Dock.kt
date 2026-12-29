@@ -340,16 +340,17 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
     private fun navigate(n: Int, explicit: Boolean, swipe: Boolean) {
         if (dead) return
         if (explicit && n == target) {
-            // Um clique pode antecipar a chegada de um swipe ainda assentando.
+            // O relógio do destino já começou. Não rebobine durante a mola.
             tab(n).arrive()
             return
         }
         if (groupSettling) settle?.end()
         cancelSettle()
         if (n != a.page) tab(a.page).cancelArrival()
-        if (explicit) tab(n).arrive()
+        // ACTION_UP já decidiu o destino. Só a seleção e o anúncio esperam a mola.
+        if (explicit || (swipe && n != a.page)) tab(n).arrive()
         if (!ValueAnimator.areAnimatorsEnabled() || abs(n - active) < .001f) {
-            finish(n, swipe)
+            finish(n)
             return
         }
         target = n
@@ -361,15 +362,13 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
                 if (animation !== settle) return
                 settle = null
                 target = -1
-                finish(n, swipe)
+                finish(n)
             }
         })
         animator.start()
     }
 
-    fun finish(n: Int) = finish(n, swipe = false)
-
-    private fun finish(n: Int, swipe: Boolean) {
+    fun finish(n: Int) {
         if (dead) return
         val old = a.page
         if (old != n) pendingTap?.discardTap()
@@ -377,8 +376,6 @@ class Dock(@JvmField val a: Main) : FrameLayout(a) {
         a.page = n
         visit(n)
         display(n)
-        // Dispare na confirmação, antes de notificações e consultas. Voltar e CANCEL são silenciosos.
-        if (swipe && old != n) tab(n).arrive()
         updateBack()
         if (old == n && !isInTouchMode) pageFocus?.requestFocus()
         pageFocus = null

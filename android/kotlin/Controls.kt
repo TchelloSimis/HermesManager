@@ -151,10 +151,7 @@ object Controls {
                 addView(a.label(note, 14, a.muted), -1, -2)
             })
         } else a.flex(row, line)
-        if (!test) {
-            PaceUI.gap(a, row, 6)
-            row.addView(a.label("›", 21, a.accent))
-        }
+        if (!test) row.addView(PaceUI.chevron(a), a.dp(21), a.dp(21))
         row.setPadding(a.dp(14), a.dp(7), a.dp(14), a.dp(7))
         row.contentDescription = if (test) "Testar Chronos-3 Mini" else title
         if (note.isNotEmpty()) row.stateDescription = note
@@ -189,7 +186,7 @@ object Controls {
         if (a.message.isNotEmpty()) labels.addView(a.label(a.message, 14, a.error), -1, -2)
         labels.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         a.flex(computer, labels)
-        computer.addView(a.label("›", 21, a.accent).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
+        computer.addView(PaceUI.chevron(a), a.dp(21), a.dp(21))
         computer.setPadding(a.dp(14), a.dp(8), a.dp(12), a.dp(8))
         computer.contentDescription = "Computador"
         computer.stateDescription = listOf(time, a.message).filter { it.isNotEmpty() }.joinToString(". ")

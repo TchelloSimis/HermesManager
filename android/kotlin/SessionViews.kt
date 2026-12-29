@@ -1,6 +1,7 @@
 package br.com.tchello.pace
 
 import android.animation.ValueAnimator
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
@@ -25,32 +26,26 @@ object SessionViews {
     }
 
     class Fold(a: Main) : View(a) {
-        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            color = a.fg
-            strokeWidth = a.dp(2).toFloat()
-        }
+        private var showingLess = false
 
         init {
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val x = width / 2f
-            val y = height / 2f
-            val r = width / 4f
-            canvas.drawLine(x - r, y - r / 2, x, y + r / 2, stroke)
-            canvas.drawLine(x, y + r / 2, x + r, y - r / 2, stroke)
+            setBackgroundResource(R.drawable.ic_expand_more)
+            backgroundTintList = ColorStateList.valueOf(a.fg)
         }
 
         fun expanded(button: View, open: Boolean) {
             button.stateDescription = if (open) "Expandido" else "Recolhido"
+            if (showingLess == open) return
+            showingLess = open
             animate().cancel()
-            val angle = if (open) 180f else 0f
+            // The optical centres differ. Land on the actual up/down artwork,
+            // retaining the current angle if the user reverses mid-turn.
+            setBackgroundResource(if (open) R.drawable.ic_expand_less else R.drawable.ic_expand_more)
             if (isLaidOut && ValueAnimator.areAnimatorsEnabled()) {
-                animate().rotation(angle).setDuration(180).start()
-            } else rotation = angle
+                rotation += if (open) -180f else 180f
+                animate().rotation(0f).setDuration(180).start()
+            } else rotation = 0f
         }
     }
 

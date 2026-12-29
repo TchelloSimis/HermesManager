@@ -334,7 +334,7 @@ object Releases {
                 value.maxWidth = a.dp(150)
                 addView(value)
             }
-            addView(a.label("  ›", 22, a.accent).apply { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO })
+            addView(PaceUI.chevron(a), a.dp(22), a.dp(22))
             paint(available(a))
         }
 
@@ -372,7 +372,7 @@ object Releases {
                 callout.orientation = VERTICAL
                 callout.addView(labels, -1, -2)
             } else a.flex(callout, labels)
-            open = Controls.action(a, "GitHub ↗", false) {
+            open = Controls.action(a, "GitHub", false) {
                 val url = target
                 paint()
                 if (settings(a) && url != null && url == target && !bench(a)) {
@@ -383,6 +383,7 @@ object Releases {
                     }
                 }
             }
+            PaceUI.endIcon(a, open, R.drawable.ic_open_in_new)
             open.contentDescription = "Ver versão no GitHub"
             callout.addView(open, if (stack) -1 else -2, -2)
             addView(callout, -1, -2)

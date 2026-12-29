@@ -173,8 +173,12 @@ public class NativeRender {
         List<View> list=rows();assertEquals(count,list.size());
         int end=-1;
         for(View r:list){assertTrue(r.getHeight()>=a.dp(48));if(end>=0)assertEquals("unexpected spacing between usage rows",end,r.getTop());end=r.getBottom();}
-        View last=list.get(count-1),summary=find(a.body,"Totais do período   ›"),more=find(a.body,"Mostrar mais");
+        View last=list.get(count-1),summary=find(a.body,"Totais do período"),more=find(a.body,"Mostrar mais");
         assertNotNull(summary);assertTrue(summary.getTop()>=end);
+        TextView totals=(TextView)summary,metric=a.body.findViewWithTag("usage-metric");
+        assertEquals("Totais do período",totals.getText().toString());
+        assertTrue(totals.getCompoundDrawablesRelative()[2].isAutoMirrored());
+        assertFalse(metric.getCompoundDrawablesRelative()[2].isAutoMirrored());
         if(count<FIRST_ROUTINE){assertNotNull(more);assertEquals(end,more.getTop());assertTrue(more.getBottom()<=summary.getTop());}
         else assertNull(more);
         a.scroll.scrollTo(0,a.body.getHeight());settle();exposed(summary);exposed(last);if(more!=null)exposed(more);
@@ -261,7 +265,14 @@ public class NativeRender {
         assertTrue(range.getLayout().getLineWidth(0)<=range.getWidth()+1);
         write(content,"forecast");
         View toggle=find(content,"Detalhes");assertNotNull(toggle);
+        ViewGroup header=(ViewGroup)toggle;
+        View fold=header.getChildAt(header.getChildCount()-1);
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO,fold.getImportantForAccessibility());
+        Bitmap collapsed=draw(fold);
         assertTrue(toggle.performClick());settle();
+        Bitmap expanded=draw(fold);
+        assertFalse(collapsed.sameAs(expanded));collapsed.recycle();expanded.recycle();
+        assertEquals("Expandido",toggle.getStateDescription());
         String check=sheetText(content);
         assertTrue(check,check.contains("Erro médio inicial") && check.contains("Erro médio\n"));
         assertTrue(check,check.contains("Em 6 horas\n3,0 p.p.\n1 comparação"));
@@ -622,7 +633,7 @@ public class NativeRender {
         }
     }
     private void checkSubtotal(String expected, String coverage) {
-        click("Totais do período   ›");View body=a.dialog.findViewById(android.R.id.content);
+        click("Totais do período");View body=a.dialog.findViewById(android.R.id.content);
         TextView amount=body.findViewWithTag("totals-amount");
         String value=expected.split(" ",2)[0];
         assertEquals(value,amount.getText().toString());
@@ -674,7 +685,7 @@ public class NativeRender {
         ActivityChecks.refresh(a,ActivityRows.WEEKLY);
         assertNotNull(a.body.findViewWithTag("usage-row"));assertNull(a.body.findViewWithTag("activity-hours"));
         assertEquals("—",((android.widget.TextView)a.body.findViewWithTag("usage-value")).getText().toString());
-        click("Totais do período   ›");View sheet=a.dialog.findViewById(android.R.id.content);
+        click("Totais do período");View sheet=a.dialog.findViewById(android.R.id.content);
         assertEquals("—",((TextView)sheet.findViewWithTag("totals-amount")).getText().toString());
         a.dialog.dismiss();settle();
         // Restore the seeded weekly cycle: the reset fixture deliberately put
@@ -912,11 +923,16 @@ public class NativeRender {
         press(((AlertDialog)a.dialog).getButton(AlertDialog.BUTTON_POSITIVE));drainWorker();
         assertFalse(a.s.pref.contains(local));assertEquals(TITLE,title(rows().get(0)));
     }
+    static boolean hasEndMark(View row){
+        ViewGroup group=(ViewGroup)row;
+        return group.getChildAt(group.getChildCount()-1) instanceof ImageView;
+    }
     @Test public void replyDuringGesture() throws Exception {
         start("320replylarge",false,false);a.s.db.close();HeldStore store=new HeldStore(a);a.s=store;
         a.go(3);settle();int reads=a.refreshes;
         a.miniResult="Mini verificado · 12 ms";a.show();settle();View test=find(a.body,"Testar Chronos-3 Mini");
         assertTrue(sheetText(test).contains("12 ms"));assertTrue(sheetText(test).contains("Testar novamente"));
+        assertTrue(hasEndMark(find(a.body,"Computador")));assertFalse(hasEndMark(test));
         assertFalse(sheetText(test).contains("›"));reveal(test);exposed(test);
         Dock d=a.dock;float w=d.deck.getWidth(),x=w*.28f,y=ActivityChecks.y(a,test);
         send(MotionEvent.ACTION_DOWN,x,y);send(MotionEvent.ACTION_MOVE,x+.4f*w,y);
@@ -943,6 +959,7 @@ public class NativeRender {
         assertTrue(sheetText(test).contains("Testar novamente"));store.miniMode=2;
         press(test);a.worker.submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);settle();assertEquals(3,store.inferences);
         test=find(a.body,"Testar Chronos-3 Mini");assertTrue(sheetText(test).contains(" ms"));
+        assertFalse(hasEndMark(test));
         assertTrue(sheetText(test).contains("Testar novamente"));assertFalse(sheetText(test).contains("›"));
         // Merging the seed is not a successful sync: pruning an empty DB cleared last_sync.
         assertFalse(store.pref.contains("last_sync"));

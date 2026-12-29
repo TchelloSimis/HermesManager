@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.annotation.DrawableRes
 import java.util.TreeSet
 import java.util.regex.Pattern
 
@@ -393,6 +394,9 @@ object ActivityRows {
             a.touch(it, Color.TRANSPARENT, 12, tap)
         }
 
+    internal fun link(a: Main, label: String, @DrawableRes mark: Int, tap: Runnable): TextView =
+        link(a, label, tap).also { PaceUI.endIcon(a, it, mark) }
+
     @JvmStatic fun options(a: Main, source: SetOfRows, total: Row?, hasArchive: Boolean, shares: Boolean) {
         val body = a.box(false)
         val current = if (source.shortWindow) a.s.pref.getInt(SHORT_METRIC, -1) else a.metric
@@ -693,7 +697,7 @@ object ActivityRows {
             val title = a.label("Conversas", if (a.large()) 18 else 21, a.fg)
             title.isAccessibilityHeading = true
             a.flex(heading, title)
-            val more = link(a, "Ver tudo  →") {
+            val more = link(a, "Ver tudo", R.drawable.ic_chevron_end) {
                 a.scope = Screen.CYCLE
                 a.group = 0
                 a.hour = -1
@@ -727,7 +731,7 @@ object ActivityRows {
             if (s.metric == API_COST && !all.usd.isFinite()) list.addView(a.label("— Sem preço ou dados suficientes", 14, a.muted), -1, -2)
             render(a, list, set, s, 0, list.childCount)
             if (!set.preview) {
-                list.addView(link(a, "Totais do período   ›") {
+                list.addView(link(a, "Totais do período", R.drawable.ic_chevron_end) {
                     TotalsSheet(a, set, all, s.metric, s.shares).show()
                 }.apply { contentDescription = "Totais do período" }, -1, -2)
             }
@@ -736,7 +740,7 @@ object ActivityRows {
     }
 
     private fun filters(a: Main, list: LinearLayout, set: SetOfRows, all: Row?, s: Selection) {
-        val metric = link(a, "${s.unit}  ▾") { options(a, set, all, s.hasArchive, s.shares) }
+        val metric = link(a, s.unit, R.drawable.ic_expand_more) { options(a, set, all, s.hasArchive, s.shares) }
         metric.tag = "usage-metric"
         metric.contentDescription = "Ordenar por: ${s.unit}"
         val value = s.value(a, all, true)
@@ -774,7 +778,7 @@ object ActivityRows {
         val lastDay = Screen.day(end)
         val title = a.label("Conversas", 20, a.fg)
         title.isAccessibilityHeading = true
-        val units = link(a, "${s.unit}  ▾") { options(a, s.period, s.total, false, s.shares) }.apply {
+        val units = link(a, s.unit, R.drawable.ic_expand_more) { options(a, s.period, s.total, false, s.shares) }.apply {
             tag = "short-unit"
             contentDescription = "Ordenar por: ${s.unit}"
         }
@@ -806,7 +810,7 @@ object ActivityRows {
         for (day in listOf(firstDay, lastDay).distinct()) {
             if (day !in Screen.earliest(a)..Screen.day(a.now())) continue
             val date = a.date(Screen.start(day), "dd/MM")
-            val action = link(a, "Ver dia $date  →") { Screen.choose(a, day) }
+            val action = link(a, "Ver dia $date", R.drawable.ic_chevron_end) { Screen.choose(a, day) }
             action.contentDescription = "Ver conversas de $date em Atividade"
             action.tag = "short-day"
             if (a.large()) dates.addView(action, -1, -2) else a.flex(dates, action)
@@ -948,14 +952,21 @@ object ActivityRows {
                 val metric = if (set.events) EVENTS else row.metric(a.metric)
                 val col = if (set.events) 6 else 8 + metric
                 val amount = if (c.isNull(col)) "—" else compact(c.getLong(col))
-                val caption = "$title   ›\n$context · $amount ${METRICS[metric].lowercase(Main.PT)}"
+                val caption = "$title\n$context · $amount ${METRICS[metric].lowercase(Main.PT)}"
                 val item = a.box(false)
-                item.addView(a.label(caption, 14, a.fg), -1, -2)
+                val header = a.box(true)
+                val fold = SessionViews.Fold(a)
+                a.flex(header, a.label(caption, 14, a.fg))
+                header.addView(fold, a.dp(20), a.dp(20))
+                item.addView(header, -1, -2)
                 val breakdown = a.label(detail, 14, a.muted)
                 breakdown.visibility = View.GONE
                 item.addView(breakdown, -1, -2)
+                fold.expanded(item, false)
                 a.touch(item, Color.TRANSPARENT, 12) {
-                    breakdown.visibility = if (breakdown.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                    val open = breakdown.visibility != View.VISIBLE
+                    breakdown.visibility = if (open) View.VISIBLE else View.GONE
+                    fold.expanded(item, open)
                 }
                 body.addView(item, -1, -2)
             }

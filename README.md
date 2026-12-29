@@ -14,7 +14,7 @@ Em **Plano**, acompanhe o saldo semanal. A janela de 5 horas aparece quando o pr
 
 Toque na previsão semanal para ver quanto deve restar no horário indicado. A barra mostra o saldo da última leitura e marca o ideal para aquela hora. Em **Detalhes**, consulte a amostra, o erro médio por prazo e a última comparação entre previsão e leitura, quando disponíveis.
 
-A aba **Atividade** reúne todas as origens. No [calendário](docs/RELEASE.md), o tom mais intenso marca o maior consumo diário das 13 semanas exibidas. A legenda mostra esse valor. O contorno pontilhado indica uma lacuna na coleta, não uma renovação entre leituras regulares. Quando o consumo pode ter sido maior que o observado, o valor do dia vem com “≥” (pelo menos). Sem leituras do plano, as cores comparam a quantidade de intervalos de atividade por dia.
+A aba **Atividade** reúne todas as origens. No calendário, o tom mais intenso marca o maior consumo diário das 13 semanas exibidas. A legenda mostra esse valor. O contorno pontilhado indica uma lacuna na coleta, não uma renovação entre leituras regulares. Quando o consumo pode ter sido maior que o observado, o valor do dia vem com “≥” (pelo menos). Sem leituras do plano, as cores comparam a quantidade de intervalos de atividade por dia.
 
 Escolha um dia e toque na barra de uma hora para investigar um pico. Abra uma conversa para ver quanto coube a cada participante e quais modelos ele usou.
 
@@ -49,6 +49,6 @@ Desde a versão 1.7.0, o modelo calcula uma previsão para cada hora até a reno
 
 Já usa o app? Instale o novo APK por cima do anterior para manter o vínculo. A aba **Gateway** avisa quando a ponte precisa de [atualização](docs/UPDATES.md).
 
-[Como compilar](docs/BUILD.md) · [Notas da versão](docs/RELEASE.md) · [Apache 2.0](LICENSE) · [Componentes de terceiros](THIRD_PARTY.md)
+[Como compilar](docs/BUILD.md) · [Notas da versão 1.8.3](docs/RELEASE.md) · [Apache 2.0](LICENSE) · [Componentes de terceiros](THIRD_PARTY.md)
 
 Projeto independente, sem vínculo oficial com Nous Research, OpenAI ou Anthropic.

@@ -78,7 +78,7 @@ final class ApiCostChecks {
         collect(sheet.findViewWithTag("session-items"),new java.util.ArrayList<>(),labels);
         assertTrue(labels.toString(),labels.toString().contains("US$ 0,20"));
         a.dialog.dismiss();settle();
-        press(find(a.body,"Totais do período   ›"));
+        press(find(a.body,"Totais do período"));
         View totals=a.dialog.findViewById(android.R.id.content);
         checkCopy(totals,"US$ 0,26");
         assertNotNull(totals.findViewWithTag("totals-metric"));

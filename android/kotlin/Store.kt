@@ -174,7 +174,7 @@ open class Store(ctx: Context) {
         var cursor = request()
         var data = page(cursor)
         if (data.has("expired")) {
-            if (data.has("actors") || data.has("short_pp") || data.has("five_hour") || !cursor.startsWith("ledger-") ||
+            if (data.has("actors") || data.has("short_pp") || data.has("weekly_hint") || data.has("five_hour") || !cursor.startsWith("ledger-") ||
                 data.has("calibration") || data.has("attribution_v2") || data.opt("expired") != true) throw IOException()
             SyncImage.expired(db, cursor)
             cursor = request()

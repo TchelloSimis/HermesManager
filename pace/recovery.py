@@ -361,3 +361,77 @@ def restore(c,low,stamp,proof,results,credits,marks,audit,refined,protected):
         if at==len(times) or times[at]!=end:continue
         for left,right,moved,checks,source in _resume(samples,weight,window,invalid,marks,at,j,rate):
             debit(left,right,moved,j,rate,source,left,checks)
+
+def predictions(c, low, stamp, proof, results, credits, marks, protected, tentative, hints):
+    """Display only. No writeback, validation credit or synthetic meter tick.
+
+    A non-null hint beside an existing pp marks that SAME amount as tentative.
+    Otherwise it is a token prediction, not a debit. Rebuild both every image.
+    """
+    hints.update((k, results[k]) for k in tentative if k in results and 0 < results[k] <= 100)
+    samples = list(telemetry.weekly(c, low, stamp))
+    if not samples:return
+    jobs = list(pooled._entries(c, samples[0][0], stamp, proof, set()))
+    if not any(job[2] not in results for job in jobs):return
+    bindings, _, bad, series = _proofs(c, samples[0][0], stamp, jobs)
+    # Account for matches made in narrower windows, even when a wider
+    # replay no longer has an unambiguous attribution for that receipt.
+    locked = {i for k in results for i in protected.get(k, ())}
+    locked.update(row[1] for k in results for row in bindings.get(k, ()))
+    tags = defaultdict(set)
+    ledger = {k:(route, reason) for k,route,reason in c.execute('select rowid,route,reason from ledger')}
+    for k, rows in bindings.items():
+        tags[ledger[k][0]].update(row[2][:2] for row in rows if all(row[2][:2]))
+    reasons = dict(c.execute("""select receipt,reason from signal_attempt
+        where ended>? and ended<=? and provider='openai-codex'""",(samples[0][0],stamp)))
+    # Only a slope may cross a renewal. Never learn from prior predictions,
+    # a stored quota balance or a provisional renewal/closing extrapolation.
+    rates = sorted((end, j, rate) for _,end,_,j,rate,method in credits
+                   if method in ('block','meter','meter-triplets') and rate>0)
+    if not rates:
+        rates = _bootstrap(samples, series, bad, marks)
+    ends = [t for t,_,_ in rates]
+    if not ends:return
+    for first,last,k,x,model,n,_ in jobs:
+        if k in results:continue
+        rows = bindings.get(k)
+        if not rows or len(rows)!=n or any(row[1] in locked for row in rows):continue
+        route, reason = ledger[k]
+        if len(tags[route])>1 or reason!=sum(reasons[row[1]] for row in rows):continue
+        # Prefer the latest preceding fit. An initial fit may also fill its
+        # own early history. A stale rate isn't evidence for a new workload.
+        t,j,rate = rates[max(0, bisect_right(ends,last)-1)]
+        if abs(t-last)>7*86400:continue
+        value = weighted.weights(model,x)[j]*rate
+        if 0<value<=100:
+            hints[k]=value
+            locked.update(row[1] for row in rows)
+
+
+def _bootstrap(samples, series, bad, marks):
+    """Before first calibration: coarse empirical scale for display only.
+
+    Include unassigned work in the denominator. Discard interruptions,
+    unobserved jumps and capped or contradictory samples, not the workload.
+    """
+    events = sorted((t,weighted.weights(model,x)[1]) for model,group in series.items()
+                    for t,_,_,x in group)
+    times = [t for t,_ in events]
+    marks = sorted(marks)
+    rates = []
+    mass = moved = active = 0
+    for (a,u,d),(b,v,e) in zip(samples,samples[1:]):
+        lo,hi = bisect_right(times,a),bisect_right(times,b)
+        if (not pooled.groupfit._valid((a,u,d),604800) or not pooled.groupfit._valid((b,v,e),604800)
+                or d!=e or not 0<b-a<=900 or not u<=v<100 or (lo==hi and u!=v)
+                or bisect_right(bad,a)!=bisect_right(bad,b)
+                or bisect_right(marks,a)!=bisect_right(marks,b)):
+            mass = moved = active = 0
+            continue
+        if lo==hi:continue
+        mass += fsum(w for _,w in events[lo:hi])
+        moved += v-u
+        active += 1
+        if active>=3 and moved>=2 and mass>0:
+            rates.append((b,1,moved/mass))
+    return rates

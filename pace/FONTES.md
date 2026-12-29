@@ -12,4 +12,4 @@ python3 -IB preparar.py "$D/kit"
 HOME="$D" TMPDIR="$D" python3 -B -m unittest discover -s .
 ```
 
-SHA-256 do manifesto dessa edição: `f19882c8e13e03ef69b2033161f71f5abc4a2d35718b940feca29bec8b2c23c4`. Os testes usam dados sintéticos e TLS local. A versão reportada descreve a funcionalidade, não a identidade binária de uma implantação. Para instalar o Manager, siga [o guia da ponte padrão](../docs/SETUP.md).
+SHA-256 do manifesto dessa edição: `ab81c06c5eeed3f9cbc11fb439e2e1d435f8f4984e0c051252a85e4d9549c06a`. Os testes usam dados sintéticos e TLS local. A versão reportada descreve a funcionalidade, não a identidade binária de uma implantação. Para instalar o Manager, siga [o guia da ponte padrão](../docs/SETUP.md).

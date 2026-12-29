@@ -267,7 +267,7 @@ class MeterRun:
                 error + 1e-8 < min(observed, baseline) and
                 abs(fsum(predicted)-observed) <= max(1., .15*observed))
 
-    def publish(self, results, available, audit, credits=None, protected=None):
+    def publish(self, results, available, audit, credits=None, protected=None, tentative=None):
         if not self.prefix or available <= 0:
             return 0
         end, amount, weight, rate, checks, mae, method = self.prefix
@@ -292,6 +292,8 @@ class MeterRun:
         additions = {k:w*unit for k,w in needed.items()}
         if fsum(additions.values()) > budget+1e-8:
             return 0
+        if tentative is not None and method in ('meter-renewal','meter-tail'):
+            tentative.update(additions)
         results.update(additions)
         if credits is not None and method in ('meter','meter-triplets'):
             credits.append((self.start,end,amount,1,min(rate,amount/weight),method))
@@ -525,20 +527,20 @@ class Segment:
             part._allocate(results, available, audit, None, matches, ids, j, rate, checks)
             available -= max(0., moved - paid)  # hold the reserve; primary already debited
 
-    def publish(self, results, available, *, audit=None, credits=None, protected=None):
+    def publish(self, results, available, *, audit=None, credits=None, protected=None, tentative=None):
         j = self.qualify()
         if j is None and self.cold_prefix and self.provisional() is None:
             return self._historical(results, available, audit, protected)
         if j is None and self.prefix and self.provisional() is None:
-            return self.earlier().publish(results,available,audit=audit,protected=protected)
+            return self.earlier().publish(results,available,audit=audit,protected=protected,tentative=tentative)
         if j is None:j=self.provisional()
         if j is None:return None
         ids = set() if audit is not None else None
         matches=reconcile(self.jobs,self.receipts,self.operations,matched_ids=ids,protected=protected)
         rate = self.rates[j] if self._cold(j) else self.seed_fit[1]
-        return self._allocate(results, available, audit, credits, matches, ids, j, rate)
+        return self._allocate(results, available, audit, credits, matches, ids, j, rate, tentative=tentative)
 
-    def _allocate(self, results, available, audit, credits, matches, ids, j, rate, historical=None):
+    def _allocate(self, results, available, audit, credits, matches, ids, j, rate, historical=None, tentative=None):
         jobs=[(k,weights(model,x)) for _,_,k,x,model,n in self.jobs if k in matches]
         if not jobs:return None
         # Preserve every primary estimate. An unowned receipt consumes capacity
@@ -585,6 +587,8 @@ class Segment:
                               adjustment=adjustment, reserve={k:(len(v),fsum(v)) for k,v in other.items()}))
         if not missing or fsum(missing.values()) > budget + 1e-8:
             return None
+        if tentative is not None and not historical and self.qualify() is None:
+            tentative.update(missing)
         results.update(missing)
         if credits is not None and self.qualify() is not None:
             credits.append((self.start,self.end,self.used,j,min(rate,self.used/self.total[j]),'block'))

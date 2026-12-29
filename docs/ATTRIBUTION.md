@@ -1,8 +1,22 @@
 # Uso estimado por conversa e rotina
 
+### Confiança da estimativa semanal (Pace 1.5.12)
+
+- **Calibrada:** o cálculo tem suporte do medidor. Isso não significa que o provedor informou o gasto exato daquela conversa.
+- **Provisória:** há dados para uma primeira aproximação. A próxima sincronização pode mudar o valor. Um subtotal que inclua uma parcela provisória também é provisório.
+- **Indisponível:** falta uma escala utilizável ou não há informação suficiente para associar o trabalho a uma conversa, rotina ou modelo. Um campo sem valor não equivale a consumo zero.
+
+**Estimativa semanal provisória.** Com registros conciliados, a ponte usa os tokens de entrada, de saída e de cache e a taxa do último ajuste sustentado pelo medidor, por até sete dias. Na falta de um ajuste validado, a escala inicial exige pelo menos três intervalos ativos contínuos e dois pontos de avanço observados. A previsão pode aparecer antes da próxima leitura, inclusive depois de uma renovação. A cada imagem ela é recalculada, substituída ou retirada se houver conflito. Sem um vínculo confiável ou uma escala utilizável não há número.
+
+O vetor opcional `weekly_hint` acompanha as linhas de `ledger`. Se houver `pp`, o mesmo valor em `weekly_hint` apenas o identifica como provisório. Se não houver `pp`, a previsão é só para exibição. Ela não entra no saldo observado, no treino, no rateio ou na janela de 5 h. Clientes antigos leem os campos anteriores normalmente.
+
+A previsão pode ficar acima ou abaixo do avanço observado. Uma renovação não leva o consumo anterior para o novo ciclo. Confiança não é cobertura: um valor pode ser provisório e ainda não abranger todos os intervalos.
+
+### Consumo e cobertura
+
 Em **Ajustes → Uso do plano**, a barra separa conversas e rotinas. Cada grupo entra uma só vez, junto com suas delegações. **Sem atribuição** é a diferença entre o uso observado e a soma das estimativas completas das duas listas, antes do arredondamento. Se a soma ultrapassa a leitura, o app omite a barra e a diferença em vez de exibir um valor negativo. A janela de 5 h não reutiliza percentuais semanais.
 
-Uma leitura mede o **uso da conta**. Ela não identifica a conversa que consumiu a franquia. Um ponto percentual (pp) aqui significa 1% do limite da janela indicada. As parcelas são estimativas verificadas contra a leitura posterior, não medições de cobrança. Ausência significa **sem estimativa**, nunca zero. Em **Atividade → Conversas**, a lista, o detalhe, os modelos, os subagentes e o subtotal do filtro mostram **até HH:mm** quando só faltam registros posteriores à última leitura. Se há lacunas até essa leitura, a soma conhecida aparece como **parcial**. Nenhum desses subtotais substitui uma estimativa completa em **Uso do plano**. Os contadores continuam disponíveis.
+Uma leitura mede o **uso da conta**. Ela não identifica a conversa que consumiu a franquia. Um ponto percentual (pp) aqui significa 1% do limite da janela indicada. As parcelas são estimativas, não medições de cobrança. Ausência significa **sem estimativa**, nunca zero. Em **Atividade → Conversas**, a lista, o detalhe, os modelos, os subagentes e o subtotal do filtro mostram **até HH:mm** quando só faltam registros posteriores à última leitura. Se há lacunas até essa leitura, a soma conhecida aparece como **parcial**. Nenhum desses subtotais substitui uma estimativa completa em **Uso do plano**. Os contadores continuam disponíveis.
 
 ## Contrato da ponte
 

@@ -13,7 +13,7 @@ if __name__!='__main__' or sys.argv[1:]!=['collect']:
 HOME=Path.home()
 ROOT=HOME/'.local/state/hermes-pace'
 LOG=HOME/'Desktop/Codex Auto Reset.log'
-BRIDGE_VERSION='1.5.11'
+BRIDGE_VERSION='1.5.12'
 UNIT='hermes-gateway.service'
 lock=threading.RLock()
 
@@ -284,11 +284,11 @@ def freeze(c,meta,rows):
     info['pace2']['provider']='codex'
     progress=[]; status=[]
     weekly=calibration.shares(c,meta['epoch'],meta['collected'],progress,status) if sizes[0] else {}
-    confirmed=set(); refined={}
+    confirmed=set(); refined={}; hints={}
     if sizes[0]:
         import pooled
         alternative=pooled.Alternative(c,weekly)
-        replay=pooled.project(c,meta['epoch'],meta['collected'],alternative=alternative,refined=refined)
+        replay=pooled.project(c,meta['epoch'],meta['collected'],alternative=alternative,refined=refined,hints=hints)
         if replay is not None and (replay[0] or not weekly):
             weekly,confirmed,report=replay
             if not alternative.current:
@@ -305,18 +305,23 @@ def freeze(c,meta,rows):
         nonlocal size
         # One selected map per cycle. Never add legacy estimates to it or
         # expose rowid on the wire.
-        ledger=[]
+        ledger=[]; predictions=[]
         for row in body['ledger']:
-            if row[-1] in confirmed:row=(*row[:6],'assinatura',*row[7:])
+            # A display prediction requires the same route proof as _entries.
+            if row[-1] in confirmed or row[-1] in hints:row=(*row[:6],'assinatura',*row[7:])
             if row[-1] in refined:
                 first=refined[row[-1]]
                 bucket,span=telemetry.period(first,row[15])
                 if bucket and bucket<=meta['epoch']:bucket,span=0,'unknown'
                 row=(bucket,span,*row[2:14],first,*row[15:])
             value=weekly.get(row[-1]) if weekly else row[16]
+            hint=hints.get(row[-1])
+            predictions.append(hint if row[6]=='assinatura' and row[4]!='avulso'
+                               and (value is None or value==hint) else None)
             ledger.append((*row[:16],value if row[6]=='assinatura' else None,*row[17:-1]))
         page=dict(info,offset=pos,more=end<total,next=f'ledger-{image}-{end}' if end<total else '',
                   **telemetry.v2_body(dict(body,ledger=ledger)))
+        page['weekly_hint']=predictions
         if pos==0 and progress:page['calibration']=progress
         if pos==0 and status:page['attribution_v2']=status
         encoded=json.dumps(page,separators=(',',':'),allow_nan=False,ensure_ascii=False).encode()

@@ -54,7 +54,9 @@ internal class SessionUsage @JvmOverloads constructor(
         // The ranking already selected the window-specific aggregate. Raw intervals
         // must use that same window, including on a pre-short_pp database.
         shareColumn = set.shareColumn?.takeIf { it in columns } ?: "NULL"
-        share = shareColumn != "NULL" && (row.partialShare || validTotal(row)) &&
+        share = if (set.confidence) {
+            row.confidence && row.displayShare.isFinite() && set.sameSegments(period) && period.confidence
+        } else shareColumn != "NULL" && (row.partialShare || validTotal(row)) &&
             (set.shortWindow || set.sameSegments(period) && ActivityRows.available(a, period))
         initial = rankingMetric ?: when {
             set.events -> ActivityRows.EVENTS
@@ -125,6 +127,7 @@ internal class SessionUsage @JvmOverloads constructor(
         if (metric == ActivityRows.API_COST) return row.usd
         if (metric == ActivityRows.WEEKLY) {
             if (!share) return Double.NaN
+            if (set.confidence) return row.displayShare
             if (total.partialShare) return row.subtotal
             return if (validTotal(row)) row.pp else Double.NaN
         }
@@ -147,13 +150,20 @@ internal class SessionUsage @JvmOverloads constructor(
 
     fun participant(key: String?): String = if (actors.isEmpty()) "" else byActor[key]?.title.orEmpty()
 
-    val weeklyDetail get() = shareColumn == "pp" && cutoff > 0 &&
-        set.from > 0 && set.to != Long.MAX_VALUE && !total.pp.isFinite()
+    val weeklyDetail get() = shareColumn == "pp" && (cutoff > 0 || set.confidence) &&
+        set.from > 0 && set.to != Long.MAX_VALUE && (total.partialShare || !total.displayShare.isFinite())
 
-    fun hasIntervalShare(c: Cursor) = share && !c.isNull(7) &&
-        set.supports(c.getLong(4), c.getLong(5)) &&
-        (!weeklyDetail || c.getLong(5) <= cutoff && c.getType(7) in Cursor.FIELD_TYPE_INTEGER..Cursor.FIELD_TYPE_FLOAT) &&
-        SessionSheet.validShare(c.getDouble(7), 1, c.getString(8))
+    fun hasIntervalShare(c: Cursor): Boolean {
+        if (!share || c.isNull(7)) return false
+        // In confidence mode column 7 is the same checked CASE as the aggregate.
+        if (set.confidence) return true
+        return set.supports(c.getLong(4), c.getLong(5)) &&
+            (!weeklyDetail || c.getLong(5) <= cutoff && c.getType(7) in Cursor.FIELD_TYPE_INTEGER..Cursor.FIELD_TYPE_FLOAT) &&
+            SessionSheet.validShare(c.getDouble(7), 1, c.getString(8))
+    }
+
+    fun intervalConfidence(c: Cursor) = ActivityRows.confidenceLabel(set.confidence,
+        set.confidence && !c.isNull(c.getColumnIndexOrThrow("weekly_hint")))
 
     // Describe what the meter actually shows around this interval. A missing
     // share alone, a long silence or a correction does not prove a renewal.
@@ -195,8 +205,10 @@ internal class SessionUsage @JvmOverloads constructor(
         }
         // Keep exact counters for lazy expansion. rowid breaks ties for paging.
         val fields = if (set.events) "n" else "origin,task,calls,inp,outp,rd,wr,reason,${ApiCost.interval} AS api_usd"
+        val amount = if (set.confidence) set.displayShare(cutoff) else shareColumn
+        val marker = if (set.confidence) ",weekly_hint" else ""
         return db.rawQuery(
-            "SELECT a,id,k,${set.model},${set.first},${set.last},$actorColumn,$shareColumn,$fields$match" +
+            "SELECT a,id,k,${set.model},${set.first},${set.last},$actorColumn,$amount,$fields$marker$match" +
                 " ORDER BY 5 DESC,6 DESC,1,2,4,rowid LIMIT ${ActivityRows.PER_PAGE} OFFSET $offset", bind
         )
     }

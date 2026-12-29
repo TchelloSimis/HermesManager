@@ -39,7 +39,7 @@ internal class TotalsSheet(
     }
     private fun available(i: Int) = when (i) {
         API_COST -> row.usd.isFinite()
-        WEEKLY -> shares && row.pp.isFinite()
+        WEEKLY -> shares && row.displayShare.isFinite() && !row.partialShare
         EVENTS -> set.events
         else -> known(i)
     }
@@ -47,8 +47,7 @@ internal class TotalsSheet(
     private fun value(i: Int) = when (i) {
         API_COST -> ApiCost.usd(row.usd)
         WEEKLY -> when {
-            available(i) -> ActivityRows.weekly(a, row.pp)
-            subtotal -> row.subtotalLabel(a)
+            available(i) || subtotal -> row.displayLabel(a)
             else -> "—"
         }
         EVENTS -> count(values[CALLS])
@@ -113,7 +112,7 @@ internal class TotalsSheet(
             big.text = SpannableString(amount).apply { setSpan(RelativeSizeSpan(.67f), 0, 3, 0) }
         }
         big.setAutoSizeTextTypeUniformWithConfiguration(12, size, 1, TypedValue.COMPLEX_UNIT_SP)
-        big.maxLines = if (limited) 2 else 1
+        big.maxLines = if (limited || metric == WEEKLY && row.confidence) 2 else 1
         card.addView(big, -1, -2)
         card.tag = "totals-metric"
         val pad = a.dp(if (a.narrow()) 14 else 18)

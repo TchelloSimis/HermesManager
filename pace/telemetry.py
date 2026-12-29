@@ -623,12 +623,16 @@ def _single_increment(c, key, sid, model, end, counts, current, op, stamp):
         tag,profile,receipt,kind,aux,ok=matches[0]
         if not ok or kind!='post_api_request' or aux not in (None,'','none','other') or not receipt:return False
         if c.execute('select count(*) from signal_attempt where receipt=?',(receipt,)).fetchone()[0]!=1:return False
-        # Reject even a potential overlapping claimant, including the 60s
-        # timestamp tolerance used for cumulative deltas and model aliases.
-        if c.execute("""select 1 from ledger where provider='openai-codex' and route is not ?
+        # Restrict competitors to compatible models, like receipt matching.
+        # A long counter for another known model cannot consume this receipt.
+        # Unknown names and aliases still veto the claim.
+        import pooled, weighted
+        for other, in c.execute("""select distinct model from ledger where provider='openai-codex' and route is not ?
                 and first_at<=? and last_at>=? and calls>0
-                and coalesce(inp>=?,1) and coalesce(outp>=?,1) and coalesce(rd>=?,1) limit 1""",
-                (key,end+60,end,i,o,h)).fetchone():return False
+                and coalesce(inp>=?,1) and coalesce(outp>=?,1) and coalesce(rd>=?,1)""",
+                (key,end+60,end,i,o,h)):
+            if (not pooled.supported(other) or not pooled.supported(model)
+                    or weighted.canonical(other)==weighted.canonical(model)):return False
         unique=True
     if not unique or not tag or not profile:return False
     # Observer and ledger pseudonyms are different. Bind the auxiliary tag

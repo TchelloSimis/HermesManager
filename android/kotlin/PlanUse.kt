@@ -168,10 +168,63 @@ object PlanUse {
         }
     }
 
+    private data class Estimate(val row: ActivityRows.Row, val strict: Double? = null,
+                                val marked: Double = 0.0, val prediction: Double = 0.0,
+                                val after: Double = 0.0, val partial: Boolean = false,
+                                val metered: Double = 0.0)
+
     private class Ranking(val set: ActivityRows.SetOfRows) {
-        val estimated = mutableListOf<ActivityRows.Row>()
+        val estimates = linkedMapOf<Pair<String, String>, Estimate>()
         var total = 0
-        val share: Double? get() = if (estimated.isEmpty()) null else estimated.sumOf { it.pp }
+        val share: Double? get() = estimates.values.mapNotNull { it.strict }.takeIf { it.isNotEmpty() }?.sum()
+    }
+
+    // Read the optional overlay independently: widening the reconciliation query
+    // would invalidate complete families as soon as a later call appeared.
+    private fun hints(a: Main, w: Window, chats: Ranking, routines: Ranking,
+                      owners: MutableMap<Pair<String, String>, Ranking>): Boolean {
+        if (!chats.set.ledger || a.s.planProvider != "codex") return false
+        val db = a.s.db
+        val supported = db.rawQuery("SELECT * FROM ledger LIMIT 0", null).use { it.getColumnIndex("weekly_hint") >= 0 }
+        if (!supported) return false
+        val until = minOf(a.now() + 1, a.p.reset)
+        val current = ActivityRows.SetOfRows("ledger", w.first + 1, until, 0, true)
+        var found = false
+        for (ranking in listOf(chats, routines)) {
+            val rows = if (ranking === chats) current else current.routines()
+            val valid = "origin='assinatura' AND calls>0 AND weekly_hint>0 AND weekly_hint<=100" +
+                " AND (pp IS NULL OR (pp=weekly_hint AND last_at<=${w.at}))"
+            val sql = """${rows.select()},
+                sum(CASE WHEN $valid AND pp IS NOT NULL THEN weekly_hint END) AS marked,
+                sum(CASE WHEN $valid AND pp IS NULL AND last_at<=${w.at} THEN weekly_hint END) AS prediction,
+                sum(CASE WHEN $valid AND pp IS NULL AND last_at>${w.at} THEN weekly_hint END) AS later,
+                count(CASE WHEN $valid OR (origin='assinatura' AND pp BETWEEN 0 AND 100 AND last_at<=${w.at}) THEN 1 END) AS covered,
+                sum(CASE WHEN origin='assinatura' AND pp BETWEEN 0 AND 100 AND last_at<=${w.at} THEN pp END) AS metered
+                ${rows.where} GROUP BY ${rows.group}
+                HAVING marked IS NOT NULL OR prediction IS NOT NULL OR later IS NOT NULL
+                    OR count(CASE WHEN origin='assinatura' AND pp IS NULL AND last_at>${w.at} THEN 1 END)>0
+                ORDER BY coalesce(prediction,0)+coalesce(later,0)+coalesce(marked,0) DESC,a,id"""
+            db.rawQuery(sql, rows.args).use { c ->
+                val index = c.getColumnIndexOrThrow("marked")
+                while (c.moveToNext()) {
+                    val row = ActivityRows.Row(c)
+                    val key = row.agent to row.id
+                    val owner = owners[key]
+                    if (owner != null && owner !== ranking) continue
+                    if (owner == null) {
+                        owners[key] = ranking
+                        ranking.total++
+                    }
+                    // Pending work with no hint is unavailable, not a zero estimate.
+                    if (c.isNull(index) && c.isNull(index + 1) && c.isNull(index + 2)) continue
+                    val strict = ranking.estimates[key]?.strict
+                    ranking.estimates[key] = Estimate(row, strict, c.getDouble(index), c.getDouble(index + 1),
+                        c.getDouble(index + 2), c.getLong(index + 3) < row.n, c.getDouble(index + 4))
+                    found = true
+                }
+            }
+        }
+        return found
     }
 
     private fun breakdown(a: Main, page: LinearLayout, w: Window, short: Boolean) {
@@ -179,20 +232,20 @@ object PlanUse {
             else ActivityRows.SetOfRows(ActivityRows.accounting(a.s.db), w.first, w.at + 1, 0, true)
         // A family belongs to its root, not to the task or actor of a delegate.
         // Prefer the chat if the same profile/root also appears as a routine.
-        val seen = HashSet<Pair<String, String>>()
+        val owners = HashMap<Pair<String, String>, Ranking>()
         fun ranking(rows: ActivityRows.SetOfRows): Ranking {
             val result = Ranking(rows)
             if (rows.source.isEmpty()) return result
             a.s.db.rawQuery(rows.rank(ActivityRows.WEEKLY, 0, -1), rows.args).use { c ->
                 while (c.moveToNext()) {
                     val root = c.getString(0) to c.getString(1)
-                    if (!seen.add(root)) continue
+                    if (owners.putIfAbsent(root, result) != null) continue
                     result.total++
                     // SetOfRows rejects mixed origins and incomplete families. The
                     // first reading is the baseline, not a measured interval.
                     if (c.isNull(24)) continue
                     val row = ActivityRows.Row(c)
-                    if (row.first > w.first) result.estimated.add(row)
+                    if (row.first > w.first) result.estimates[root] = Estimate(row, row.pp)
                 }
             }
             return result
@@ -200,13 +253,25 @@ object PlanUse {
         val chats = ranking(set)
         val routines = ranking(set.routines())
         summary(a, page, w, short, chats.share, routines.share)
+        if (!short) {
+            val provisional = hints(a, w, chats, routines, owners)
+            PaceUI.gap(a, page, 10)
+            val legend = "Calibrada: estimativa apoiada nas leituras do plano. " +
+                "Provisória: revista a cada sincronização. Indisponível: faltam dados."
+            page.addView(a.label(legend, 14, a.muted), -1, -2)
+            if (provisional) {
+                page.addView(a.label("Previsões fora da leitura não alteram o saldo.", 14, a.muted), -1, -2)
+            }
+        }
         section(a, page, chats, "Conversas", "plan")
         if (routines.total > 0) section(a, page, routines, "Rotinas", "plan-routine")
     }
 
     private fun section(a: Main, page: LinearLayout, ranking: Ranking, headingText: String, tag: String) {
         val set = ranking.set
-        val estimated = ranking.estimated
+        val estimated = ranking.estimates.values.toList()
+        val confidence = !set.shortWindow && a.s.planProvider == "codex" && ActivityRows.hasConfidence(a.s.db)
+        fun amount(pp: Double) = if (confidence && pp > 0 && pp < .05) a.percent(pp) else ActivityRows.weekly(a, pp)
         val total = ranking.total
         PaceUI.gap(a, page, 16)
         val heading = a.label(headingText, 18, a.fg).apply { isAccessibilityHeading = true }
@@ -217,14 +282,43 @@ object PlanUse {
         fun append(from: Int) {
             val end = minOf(estimated.size, from + ActivityRows.PER_PAGE)
             for (i in from until end) {
-                val row = estimated[i]
+                val estimate = estimated[i]
+                val row = estimate.row
                 val title = row.title(a, set)
                 val n = (set.fallbackCounts[title] ?: 0) + 1
                 set.fallbackCounts[title] = n
                 val name = if (n == 1) title else "$title · ${ActivityRows.name(row.agent)} · nº $n"
                 PaceUI.gap(a, list, 8)
-                pair(a, list, PaceUI.weight(a.label(name, 16, a.fg), 520),
-                    ActivityRows.weekly(a, row.pp), "$tag-share", a.accent)
+                val label = PaceUI.weight(a.label(name, 16, a.fg), 520)
+                val strict = estimate.strict
+                val provisional = estimate.marked > 0 || estimate.prediction > 0 || estimate.after > 0
+                // The marker is already included in the metered subtotal. The
+                // strict portion may be absent for a family with a prediction.
+                val base = strict ?: estimate.metered
+                val totalShare = base + estimate.prediction + estimate.after
+                val key = if (provisional) "$tag-estimate" else "$tag-share"
+                pair(a, list, label, amount(totalShare), key, a.accent)
+                if (confidence || provisional) {
+                    val status = when {
+                        !provisional -> "Calibrada"
+                        estimate.partial -> "Provisória · parcial"
+                        else -> "Provisória"
+                    }
+                    list.addView(a.label(status, 14, a.muted).apply { this.tag = "$tag-status" }, -1, -2)
+                }
+                if (provisional) {
+                    fun detail(text: String, pp: Double, suffix: String) {
+                        if (pp > 0) pair(a, list, a.label(text, 14, a.muted),
+                            amount(pp), "$tag-$suffix", a.accent)
+                    }
+                    if (estimate.prediction > 0 || estimate.after > 0) {
+                        detail("Com leitura", base, "share")
+                        if (estimate.marked > 0 && estimate.marked < base)
+                            detail("Já incluída na leitura", estimate.marked, "included")
+                        detail("Sem confirmação", estimate.prediction, "provisional")
+                        detail("Após a leitura", estimate.after, "after")
+                    }
+                }
             }
             if (end < estimated.size) {
                 val more = ActivityRows.link(a, "Mostrar mais") {}
@@ -239,7 +333,7 @@ object PlanUse {
         append(0)
         if (total > estimated.size) {
             divider(a, page)
-            pair(a, page, a.label("Sem estimativa", 15, a.muted), (total - estimated.size).toString(),
+            pair(a, page, a.label(if (set.shortWindow) "Sem estimativa" else "Estimativa indisponível", 15, a.muted), (total - estimated.size).toString(),
                 "$tag-missing", a.muted)
         }
     }

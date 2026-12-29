@@ -165,10 +165,11 @@ internal class SessionSheet private constructor(
         if (pp > 0 && pp < .05 || pp > 99.95 && pp < 100) a.percent(pp) else ActivityRows.weekly(a, pp)
 
     private fun value(r: ActivityRows.Row, which: Int): String = when {
+        which == ActivityRows.WEEKLY && r.confidence && !r.displayShare.isFinite() -> r.displayLabel(a)
         !usage.value(r, which).isFinite() -> "Sem dados"
         which == ActivityRows.WEEKLY -> {
             val pp = usage.value(r, which)
-            if (r.partialShare) r.subtotalLabel(a) else estimate(pp)
+            if (r.confidence || r.partialShare) r.displayLabel(a) else estimate(pp)
         }
         which == ActivityRows.API_COST -> ApiCost.usd(r.usd)
         else -> ActivityRows.count(r.values[if (which == ActivityRows.EVENTS) 0 else which])
@@ -502,6 +503,7 @@ internal class SessionSheet private constructor(
 
     private fun interval(target: LinearLayout, c: Cursor, context: String) {
         val hasShare = usage.hasIntervalShare(c)
+        val share = if (hasShare) estimate(c.getDouble(7)) + usage.intervalConfidence(c) else "Sem dados"
         val info = buildString {
             if (set.events) {
                 append(ActivityRows.METRICS[ActivityRows.EVENTS]).append(": ").append(ActivityRows.count(c.getLong(8)))
@@ -513,11 +515,11 @@ internal class SessionSheet private constructor(
                     }
                 }
             }
-            if (hasShare) append('\n').append(limitLabel).append(": ").append(estimate(c.getDouble(7)))
+            if (hasShare) append('\n').append(limitLabel).append(": ").append(share)
         }
         val col = if (set.events) 8 else if (metric == ActivityRows.API_COST) c.getColumnIndexOrThrow("api_usd") else 10 + metric
         val amount = when {
-            metric == ActivityRows.WEEKLY -> if (hasShare) estimate(c.getDouble(7)) else "Sem dados"
+            metric == ActivityRows.WEEKLY -> share
             c.isNull(col) -> "Sem dados"
             metric == ActivityRows.API_COST -> ApiCost.usd(c.getDouble(col))
             else -> ActivityRows.compact(c.getLong(col))

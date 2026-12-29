@@ -137,7 +137,7 @@ class Alternative:
         return True
 
 
-def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None,refined=None):
+def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None,refined=None,hints=None):
     # Only the paired default route has the corresponding observer. No
     # dependency on another profile or the wall clock during serialization.
     row=c.execute("select v from pace_meta where k='codex_routes'").fetchone()
@@ -149,6 +149,7 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None,refined
     low=max(epoch+1,stamp-90*86400)
     meters=iter(telemetry.weekly(c,low,stamp)); prev=next(meters,None)
     if prev is None:return None
+    tentative=set()
     confirmed=set(); results={}; report=None; credits=[]; protected=defaultdict(set)
     events=iter(_receipts(c,prev[0],stamp)); event=next(events,None)
     jobs=iter(_entries(c,prev[0],stamp,proof,confirmed)); job=next(jobs,None)
@@ -183,12 +184,12 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None,refined
         if any(k in results for k in keys):primary.add(len(windows))
         available=used-anchor-math.fsum(results[k] for k in keys if k in results)
         for span in [*spans,segment]:
-            status=span.publish(results,available,audit=audit,credits=credits,protected=protected)
+            status=span.publish(results,available,audit=audit,credits=credits,protected=protected,tentative=tentative)
             available=used-anchor-math.fsum(results[k] for k in keys if k in results)
         # Give the established estimators first refusal. A meter run may
         # only add missing rows, within its own and the shared ceiling.
         for window in runs:
-            added = window.publish(results,available,audit,credits,protected)
+            added = window.publish(results,available,audit,credits,protected,tentative)
             if added:
                 available=used-anchor-math.fsum(results[k] for k in keys if k in results)
         spans.clear(); keys.clear(); runs.clear()
@@ -319,15 +320,24 @@ def project(c,epoch,stamp,diagnostic=None,*,alternative=False,audit=None,refined
     # with a supplemental-only map. Different estimators have distinct gates.
     scoped = bool(windows and isinstance(alternative,Alternative) and alternative)
     if results and not primary and alternative and not scoped:return None
-    if not results and not (report and report[2] and confirmed):return None
+    if not results and not (report and report[2] and confirmed):
+        if hints is not None and not alternative:
+            import recovery
+            recovery.predictions(c,low,stamp,proof,results,credits,marks,protected,tentative,hints)
+        return None
     if credits:
         import recovery
+        if hints is not None:prior = set(results)
         recovery.restore(c,low,stamp,proof,results,credits,marks,audit,refined,protected)
+        if hints is not None:tentative.update(results.keys()-prior)
     if results and scoped:
         windows.append((start,prev))
         if not alternative.select(c,windows,primary,results,confirmed,audit,refined):
             if refined is not None:refined.clear()
             return None
+    if hints is not None:
+        import recovery
+        recovery.predictions(c,low,stamp,proof,results,credits,marks,protected,tentative,hints)
     return results,confirmed,report
 
 

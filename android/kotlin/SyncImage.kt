@@ -34,6 +34,7 @@ object SyncImage {
         db.execSQL("CREATE TABLE IF NOT EXISTS transfer(single INTEGER PRIMARY KEY,job TEXT,sizes TEXT,meta TEXT,at INTEGER)")
         db.execSQL("CREATE TABLE pace2(single INTEGER PRIMARY KEY,epoch INTEGER,attempts INTEGER,observed INTEGER,estimate REAL,estimated_at INTEGER,status TEXT,collected INTEGER)")
         db.execSQL("CREATE TABLE IF NOT EXISTS receipt(single INTEGER PRIMARY KEY,summary TEXT)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS weekly_capability(single INTEGER PRIMARY KEY)")
         db.execSQL("CREATE TABLE IF NOT EXISTS last_good(single INTEGER PRIMARY KEY,at INTEGER)")
         db.execSQL("CREATE TABLE IF NOT EXISTS labels(a TEXT,id TEXT,title TEXT,channel TEXT,routine TEXT,delegates INTEGER,PRIMARY KEY(a,id))")
     }
@@ -54,14 +55,26 @@ object SyncImage {
                 "reason TEXT,train INTEGER,checks INTEGER,assigned INTEGER,excluded INTEGER,disagreements INTEGER,active INTEGER)")
             db.execSQL("DELETE FROM applied")
         }
+        var replay = false
         for (table in arrayOf("ledger", "incoming_ledger")) {
             val names = db.rawQuery("PRAGMA table_info($table)", null).use { c ->
                 buildSet { while (c.moveToNext()) add(c.getString(1)) }
             }
-            if (names.isNotEmpty() && "short_pp" !in names) {
+            if (names.isEmpty()) continue
+            if ("short_pp" !in names) {
                 db.execSQL("ALTER TABLE $table ADD COLUMN short_pp REAL")
-                db.execSQL("DELETE FROM applied")
+                replay = true
             }
+            if ("weekly_hint" !in names) {
+                db.execSQL("ALTER TABLE $table ADD COLUMN weekly_hint REAL")
+                replay = true
+            }
+        }
+        if (replay) {
+            // Even a resumed pre-upgrade image cannot authorize a conditional
+            // request: the old reader may have ignored a parallel field.
+            db.execSQL("DELETE FROM applied")
+            db.execSQL("UPDATE transfer SET meta='replay:' || meta WHERE meta NOT LIKE 'replay:%'")
         }
     }
 
@@ -98,7 +111,8 @@ object SyncImage {
         valid(epoch > 0 && epoch <= at && at <= now + 90 && now - at <= 900)
         valid(count(data.opt("frozen")) in now - 90..now + 90)
         valid(job == conditional(epoch, at, generation) && job == request(db))
-        valid(keys.none(data::has) && !data.has("actors") && !data.has("short_pp") && !data.has("five_hour") &&
+        valid(keys.none(data::has) && !data.has("actors") && !data.has("short_pp") &&
+            !data.has("weekly_hint") && !data.has("five_hour") &&
             !data.has("calibration") && !data.has("attribution_v2") && !data.has("image") &&
             !data.has("expired") && !data.has("pace2"))
     }
@@ -208,11 +222,12 @@ object SyncImage {
         }
     }
 
-    private fun insert(db: SQLiteDatabase, index: Int, rows: JSONArray, actors: JSONArray?, shares: JSONArray?, epoch: Long, at: Long) {
+    private fun insert(db: SQLiteDatabase, index: Int, rows: JSONArray, actors: JSONArray?, shares: JSONArray?,
+                       hints: JSONArray?, epoch: Long, at: Long) {
         if (rows.length() == 0) return
         val format = types[index]
-        // The wire ledger stays at 17 columns; actor attribution is parallel.
-        val columns = format.length + if (index == 4) 2 else 0
+        // The wire ledger stays at 17 columns; actor and estimates are parallel.
+        val columns = format.length + if (index == 4) 3 else 0
         val args = List(columns) { "?" }.joinToString(",")
         db.compileStatement("INSERT INTO incoming_${tables[index]} VALUES($args)").use { st ->
             for (i in 0 until rows.length()) {
@@ -238,16 +253,27 @@ object SyncImage {
                         })
                         valid(r.isNull(16) || r.getString(6) == "assinatura")
                         val actor = if (actors == null) JSONObject.NULL else actors.opt(i)
-                        if (actor === JSONObject.NULL) st.bindNull(columns - 1)
+                        if (actor === JSONObject.NULL) st.bindNull(columns - 2)
                         else {
                             if (actor !is String || (actor.isNotEmpty() && !tag.matches(actor))) invalid()
-                            st.bindString(columns - 1, actor)
+                            st.bindString(columns - 2, actor)
                         }
                         val share = if (shares == null) JSONObject.NULL else shares.opt(i)
-                        if (share === JSONObject.NULL) st.bindNull(columns)
+                        if (share === JSONObject.NULL) st.bindNull(columns - 1)
                         else {
                             valid(r.getString(6) == "assinatura" && first >= fiveCutoff(at))
-                            st.bindDouble(columns, percentage(share))
+                            st.bindDouble(columns - 1, percentage(share))
+                        }
+                        val hint = if (hints == null) JSONObject.NULL else hints.opt(i)
+                        if (hint === JSONObject.NULL) st.bindNull(columns)
+                        else {
+                            val value = percentage(hint)
+                            // A repeated pp is a confidence marker, not additional spend.
+                            valid(value > 0 && (r.isNull(16) || value == r.getDouble(16)))
+                            valid(r.getString(6) == "assinatura" && r.getString(4) in listOf("chat", "rotina"))
+                            valid(count(r.opt(8)) > 0 && (9..13).all { count(r.opt(it)) <= (1L shl 53) })
+                            valid((9..11).any { r.getLong(it) > 0 } && r.getLong(12) == 0L && r.getLong(13) <= r.getLong(10))
+                            st.bindDouble(columns, value)
                         }
                     }
                     5 -> valid(r.getString(0).isNotEmpty() && labelId.matches(r.getString(1)) && r.getLong(5) <= Int.MAX_VALUE)
@@ -378,6 +404,11 @@ object SyncImage {
             valid(explicitProvider && plan.costAllowed && shares.length() == page.optJSONArray("ledger")?.length())
             stamp = "short_pp:$stamp"
         }
+        val hints = if (page.has("weekly_hint")) page.optJSONArray("weekly_hint") ?: invalid() else null
+        if (hints != null) {
+            valid(explicitProvider && plan.provider == "codex" && hints.length() == page.optJSONArray("ledger")?.length())
+            stamp = "weekly_hint:$stamp"
+        }
         val base = "ledger-$image-"
         valid(cursor(db) == if (offset == 0L) START else "$base$offset")
         fun checkpoint(digest: String): String {
@@ -410,6 +441,7 @@ object SyncImage {
             val hash = MessageDigest.getInstance("SHA-256").digest(payload.toByteArray())
             return "$key:${Base64.getEncoder().encodeToString(hash)}:$payload:"
         }
+        var replay = false
         var oldReader = false
         var hasCal = true
         var legacy = false
@@ -417,6 +449,8 @@ object SyncImage {
             db.rawQuery("SELECT sizes,meta,at FROM transfer WHERE single=1", null).use { c ->
                 valid(c.moveToFirst() && sizes.toString() == c.getString(0) && at == c.getLong(2))
                 var stored = c.getString(1) ?: invalid()
+                replay = stored.startsWith("replay:")
+                if (replay) stored = stored.removePrefix("replay:")
                 fun restore(key: String, limit: Int, load: (JSONArray) -> Unit) {
                     val raw = stored.substringAfter("$key:").substringAfter(':').substringBefore(':')
                     valid(raw.length <= limit)
@@ -461,13 +495,14 @@ object SyncImage {
             val rows = page.optJSONArray(keys[i]) ?: invalid()
             if (rows.length() > 0) valid(end >= start && rows.length() <= expected - end)
             end += rows.length()
-            insert(db, i, rows, actors, shares, epoch, at)
+            insert(db, i, rows, actors, shares, hints, epoch, at)
         }
         valid(expected == total && (end > offset || total == 0L))
         valid(page.opt("more") == (end < total))
         valid(page.opt("next") == if (end < total) "$base$end" else "")
         if (end < total) {
             val saved = buildString {
+                if (replay) append("replay:")
                 if (!oldReader) append(prefix("attr2", attribution))
                 if (hasCal) append(prefix("cal1", calibration))
                 append(if (legacy) stamp else checkpoint(five))
@@ -536,10 +571,14 @@ object SyncImage {
             arrayOf(epoch, plan.attempts, plan.observed, plan.estimate, plan.estimated, plan.status, at))
         db.execSQL("INSERT OR REPLACE INTO cost_source VALUES(1,?)", arrayOf(plan.costing))
         db.execSQL("INSERT OR REPLACE INTO subscription_plan VALUES(1,?)", arrayOf(plan.provider))
+        // An all-null vector still declares confidence semantics. Change the
+        // marker only on atomic publication, never while receiving pages.
+        db.execSQL("DELETE FROM weekly_capability")
+        if (hints != null && !oldReader && !replay) db.execSQL("INSERT INTO weekly_capability VALUES(1)")
         db.execSQL("INSERT OR REPLACE INTO receipt VALUES(1,?)", arrayOf(text))
         db.execSQL("INSERT OR REPLACE INTO last_good VALUES(1,?)", arrayOf(at))
         db.execSQL("DELETE FROM applied")
-        if (generation != null && !oldReader) db.execSQL("INSERT INTO applied VALUES(1,?,?,?)", arrayOf(epoch, at, generation))
+        if (generation != null && !oldReader && !replay) db.execSQL("INSERT INTO applied VALUES(1,?,?,?)", arrayOf(epoch, at, generation))
         prune(db, now)
     }
 }

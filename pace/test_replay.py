@@ -224,6 +224,51 @@ class Replay(unittest.TestCase):
         c.execute('delete from samples where t>?',(edge+300*n,))
         return first
 
+    def hints(self, size=11):
+        _,pages=bridge.freeze(self.c,dict(epoch=self.start-1,collected=self.last),size)
+        rows=[]
+        for page in pages.values():
+            data=json.loads(gzip.decompress(page))
+            self.assertEqual(len(data['weekly_hint']),len(data['ledger']))
+            for row,h in zip(data['ledger'],data['weekly_hint']):
+                self.assertEqual(len(row),17)
+                if h is not None:
+                    self.assertEqual(row[6],'assinatura')
+                    self.assertTrue(0<h<=100)
+                    if row[16] is not None:self.assertEqual(row[16],h)
+                rows.append((row[15],row[16],h))
+        return sorted(rows)
+
+    def test_prediction_precedes_meter_without_becoming_spend(self):
+        self.dense(); c=self.c
+        c.execute('delete from samples where t=?',(self.last,))
+        before=self.hints()
+        self.assertEqual(before,self.hints(2048))
+        self.assertTrue(all(pp is None and h for t,pp,h in before))
+        self.assertAlmostEqual(sum(h for t,pp,h in before),18.)
+        c.execute('insert into samples values(?,?,?)',(self.last,18,self.start+604800))
+        self.assertTrue(all(pp and h is None for t,pp,h in self.hints()))
+        self.assertFalse(c.execute('select count(*) from ledger where pp is not null').fetchone()[0])
+
+    def test_hint_survives_renewal_and_withdraws_on_receipt_conflict(self):
+        edge=self.renewed_dense(3); c=self.c
+        rows=self.hints(); self.assertTrue(all(pp and h is None for _,pp,h in rows[:24]))
+        self.assertTrue(all(pp==h and pp for _,pp,h in rows[24:30]))
+        self.assertTrue(all(h and pp is None for _,pp,h in rows[30:]))
+        c.execute('delete from samples where t>?',(edge,))
+        self.assertTrue(all(h and pp is None for _,pp,h in self.hints()[24:]))
+        c.execute('update signal_attempt set lost=1 where ended=?',(self.last-200,))
+        self.assertIsNone(self.hints()[-2][2])
+        c.execute('update ledger set reason=1 where last_at=?',(self.last-199,))
+        self.assertIsNone(self.hints()[-1][2])
+
+    def test_no_hint_without_scale_or_proof(self):
+        self.dense(); c=self.c
+        c.execute('update samples set u=0')
+        self.assertFalse(any(h for t,pp,h in self.hints()))
+        c.execute('delete from coverage')
+        self.assertFalse(any(h for t,pp,h in self.hints()))
+
     def test_unscheduled_reset_uses_only_slope_with_new_evidence(self):
         import plan_audit
         edge=self.renewed_dense(3)
@@ -580,6 +625,28 @@ class Replay(unittest.TestCase):
         if review:
             self.c.execute("update signal_attempt set kind='post_api_request',aux=null where sid='tag11' and kind='post_auxiliary_call'")
         self.capture(); self.capture()
+
+    def test_other_model_cannot_claim_a_review_receipt(self):
+        self.prior_aux(True)
+        end=self.start+11*7200+301
+        for model,allowed in [('gpt-6.1-terra',True),('openai/gpt-6.3-astra',False),('unknown',False)]:
+            with self.subTest(model=model):
+                self.c.execute('savepoint overlap')
+                try:
+                    self.c.execute("""update ledger set last_at=?,model=? where last_at=(
+                        select min(last_at) from ledger where task='principal')""",(end+1,model))
+                    self.capture()
+                    routes=json.loads(self.c.execute("select v from pace_meta where k='codex_routes'").fetchone()[0])[2]
+                    self.assertEqual('background_review' in routes.values(),allowed)
+                finally:self.c.execute('rollback to overlap');self.c.execute('release overlap')
+
+    def test_prediction_ignores_duplicate_or_unsupported_evidence(self):
+        self.dense(); c=self.c
+        c.execute('delete from samples where t=?',(self.last,))
+        c.execute("update signal_attempt set receipt='duplicate' where ended>=?",(self.last-200,))
+        self.assertTrue(all(h is None for _,_,h in self.hints()[-2:]))
+        c.execute("update ledger set model='unknown'")
+        self.assertFalse(any(h for _,_,h in self.hints()))
 
     def test_pre_cut_review_requires_distinct_same_owner_api_receipt(self):
         self.prior_aux(True)

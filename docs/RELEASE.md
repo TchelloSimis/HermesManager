@@ -1,13 +1,11 @@
-# Hermes Manager 1.7.9
+# Hermes Manager 1.8.0
 
 Bridge: 1.4.1
 
-**Atividade.** Uma renovação entre duas leituras regulares agora aparece separada de uma falha de coleta. Sem a leitura de fechamento, o Manager indica que o consumo do dia é um mínimo. O cálculo soma os trechos observados de cada ciclo sem subtrair o saldo de um ciclo do outro. Lacunas reais continuam sinalizadas.
+**Estimativas antes da próxima leitura.** Quando a ponte Pace consegue identificar o trabalho e tem histórico suficiente, o Manager já mostra uma estimativa semanal provisória. Usa o modelo, os tokens de entrada e saída e as leituras de cache. A estimativa pode mudar quando chegarem novas leituras.
 
-**Uso semanal estimado.** Uma chamada ainda pendente não apaga o valor conhecido de um modelo, uma rotina ou um agente. A lista e os detalhes mostram até que hora há estimativas ou avisam se falta algum intervalo anterior à leitura.
+**Confiança e cobertura.** O app diferencia estimativas calibradas, provisórias e dados indisponíveis. Uma previsão não altera o saldo medido. Se faltarem informações para uma parcela, a parte conhecida continua visível. O cálculo da janela de 5 h não muda.
 
-**Ponte Pace.** A ponte Pace 1.5.11 volta a avaliar as conversas e rotinas depois de um avanço isolado do medidor sem chamadas. Esse ponto fica fora da retomada. O cálculo usa os recibos e o consumo observado depois dele. Também reconhece revisões em segundo plano com um recibo de chamada normal quando há confirmação independente da sessão e da rota.
+Para receber os novos valores, atualize o APK e a **ponte Pace para 1.5.12**. A ponte padrão continua na versão 1.4.1. O vínculo existente pode ser mantido.
 
-O APK atualiza o calendário. A correção das estimativas exige a nova versão da ponte Pace no computador. A ponte padrão continua na versão 1.4.1. Não é preciso mudar de variante nem refazer o vínculo.
-
-Android 11 ou superior · `br.com.tchello.pace` · `versionCode 38` · [Instalação](SETUP.md) · [Atualizações](UPDATES.md)
+Android 11 ou superior · `br.com.tchello.pace` · `versionCode 39` · [Estimativas](ATTRIBUTION.md) · [Atualizações](UPDATES.md)

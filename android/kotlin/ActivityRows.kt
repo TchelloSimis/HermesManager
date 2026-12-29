@@ -123,7 +123,8 @@ object ActivityRows {
         @JvmField val source: String, @JvmField val from: Long, @JvmField val to: Long,
         @JvmField val filter: Int, @JvmField val preview: Boolean,
         private val hourly: Boolean, @JvmField val shortWindow: Boolean, hasShortShare: Boolean,
-        private val segments: WeeklySegments? = null
+        private val segments: WeeklySegments? = null,
+        private val display: WeeklyDisplay? = null
     ) {
         constructor(name: String, from: Long, to: Long, type: Int, home: Boolean) :
             this(name, from, to, type, home, false, false, false)
@@ -171,17 +172,29 @@ object ActivityRows {
         internal fun routines() = SetOfRows(source, from, to, 2, preview, false, shortWindow, shareColumn != null)
 
         // A retained editor needs the predicate, not the page's list of titles.
-        internal fun predicate() = SetOfRows(source, from, to, filter, preview, hourly, shortWindow, shareColumn != null, segments)
+        internal fun predicate() = SetOfRows(source, from, to, filter, preview, hourly, shortWindow, shareColumn != null, segments, display)
 
         fun hour(index: Int): SetOfRows {
             val at = from + index * 3600L
-            return SetOfRows(source, at, minOf(at + 3600, to), filter, false, true, shortWindow, shareColumn != null, segments)
+            return SetOfRows(source, at, minOf(at + 3600, to), filter, false, true, shortWindow, shareColumn != null, segments, display)
         }
 
         internal fun checkedDay(a: Main): SetOfRows {
-            if (!ledger || preview || hourly || a.scope != Screen.DAY || from <= 0 || to - from != Pace.DAY) return this
-            val proof = weeklySegments(a, this) ?: return this
-            return SetOfRows(source, from, to, filter, false, false, false, false, proof)
+            if (!ledger || shortWindow || hourly || from <= 0 || to == Long.MAX_VALUE) return this
+            val proof = if (!preview && a.scope == Screen.DAY && to - from == Pace.DAY) weeklySegments(a, this) else null
+            val strict = if (proof == null) this else SetOfRows(source, from, to, filter, preview, false, false, false, proof)
+            if (a.s.planProvider != "codex" || !hasConfidence(a.s.db)) return strict
+            return SetOfRows(source, from, to, filter, preview, false, false, false, proof,
+                WeeklyDisplay(a.p.t, available(a, strict)))
+        }
+
+        internal val confidence get() = display != null
+        internal val metered get() = display?.metered ?: true
+        // A prediction may lie beyond the last reading or in an unclosed reset.
+        // Never use it to confer support on an unrelated, unverified pp.
+        internal fun displayShare(cutoff: Long): String {
+            val strict = if (display?.metered == true) known(cutoff) else "0"
+            return "CASE WHEN $HINT THEN weekly_hint WHEN weekly_hint IS NULL AND $strict THEN pp END"
         }
 
         internal val segmented get() = segments != null
@@ -197,7 +210,8 @@ object ActivityRows {
         }
 
         internal fun weeklyGap(cutoff: Long) =
-            "NOT coalesce((${known(cutoff)}) OR (${pendingWeekly(cutoff)}),0)"
+            if (confidence) "(${displayShare(cutoff)}) IS NULL AND NOT coalesce((${pendingWeekly(cutoff)}),0)"
+            else "NOT coalesce((${known(cutoff)}) OR (${pendingWeekly(cutoff)}),0)"
 
         @JvmOverloads fun hoursSql(cutoff: Long = 0): String {
             // Unplaceable intervals count towards the day, never an individual bar.
@@ -224,8 +238,14 @@ object ActivityRows {
                 append(" AND sum($x)<=$ceiling THEN sum($x) END")
             } else append(",NULL")
             append(if (events) ",NULL AS api_usd" else ",${ApiCost.aggregate} AS api_usd")
-            // Display only. Keep column 24 strict for sorting, charts and reconciliation.
-            if (ledger && !shortWindow && cutoff > 0) {
+            // Display only. Keep column 24 strict for charts and reconciliation.
+            if (display != null) {
+                val at = display.cutoff
+                val share = displayShare(at)
+                append(",sum($share),$at,count($share)")
+                append(",count(CASE WHEN weekly_hint IS NULL AND ${pendingWeekly(at)} THEN 1 END)")
+                append(",count(CASE WHEN $HINT THEN 1 END) AS hint_count")
+            } else if (ledger && !shortWindow && cutoff > 0) {
                 val known = known(cutoff)
                 val sum = "sum(CASE WHEN $known THEN pp END)"
                 append(",CASE WHEN $sum<=$ceiling THEN $sum END")
@@ -249,6 +269,7 @@ object ActivityRows {
         @JvmOverloads fun rank(metric: Int, offset: Int, limit: Int, cutoff: Long = 0): String {
             val order = when {
                 events -> 8
+                metric == WEEKLY && confidence -> 27
                 metric == WEEKLY -> 25
                 metric == API_COST -> 26
                 else -> 8 + metric * 2
@@ -277,13 +298,17 @@ object ActivityRows {
         @JvmField val usd = if (c.isNull(25)) Double.NaN else c.getDouble(25)
 
         val subtotal = if (c.isNull(26)) Double.NaN else c.getDouble(26)
-        val partialShare get() = !pp.isFinite() && subtotal.isFinite()
+        private val hintCount = c.getColumnIndex("hint_count").let { if (it < 0) -1L else c.getLong(it) }
+        val confidence get() = hintCount >= 0
+        val provisional get() = hintCount > 0
+        val displayShare get() = if (confidence || !pp.isFinite()) subtotal else pp
+        val partialShare get() = subtotal.isFinite() && if (confidence) estimated < n else !pp.isFinite()
         private val cutoff = c.getLong(27)
         private val estimated = c.getLong(28)
         private val pending = c.getLong(29)
         // Count ledger intervals, not calls or percentage points. A later pending
         // interval must never turn an earlier gap into a supported prefix.
-        val weeklyGaps = if (cutoff > 0) n - estimated - pending else 0L
+        val weeklyGaps = if (confidence || cutoff > 0) n - estimated - pending else 0L
         val waiting get() = pending > 0 && pending == n
         fun weeklyCoverage(): String {
             if (waiting) return "Aguarda leitura"
@@ -295,8 +320,22 @@ object ActivityRows {
                 else -> "$coverage · ${count(pending)} pendentes"
             }
         }
-        fun subtotalLabel(a: Main) = weekly(a, subtotal) +
-            if (cutoff > 0 && weeklyGaps == 0L) " até ${a.date(cutoff, "HH:mm")}" else " parcial"
+        fun displayLabel(a: Main): String {
+            val amount = displayShare
+            if (!amount.isFinite()) return when {
+                waiting -> "Aguarda leitura"
+                confidence -> "Indisponível"
+                else -> "—"
+            }
+            val coverage = when {
+                !partialShare -> ""
+                !provisional && cutoff > 0 && weeklyGaps == 0L -> " até ${a.date(cutoff, "HH:mm")}"
+                else -> " parcial"
+            }
+            val number = if (confidence && amount > 0 && amount < .05) a.percent(amount) else weekly(a, amount)
+            return number + coverage + confidenceLabel(confidence, provisional)
+        }
+        fun subtotalLabel(a: Main) = displayLabel(a)
 
         fun metric(chosen: Int): Int {
             if (chosen in 0 until EVENTS) return chosen
@@ -386,6 +425,30 @@ object ActivityRows {
             body.addView(line, -1, -2)
         }
         PaceUI.sheet(a, "Ordenar por", body)
+    }
+
+    private data class WeeklyDisplay(val cutoff: Long, val metered: Boolean)
+    private const val HINT = "origin='assinatura' AND k IN ('chat','rotina') AND calls>0 AND " +
+        "typeof(weekly_hint) IN ('integer','real') AND weekly_hint>0 AND weekly_hint<=100 AND " +
+        "(pp IS NULL OR pp=weekly_hint)"
+
+    // A migrated column alone does not certify a legacy image.
+    internal fun hasConfidence(db: SQLiteDatabase): Boolean {
+        val column = db.rawQuery("PRAGMA table_info(ledger)", null).use { c ->
+            val name = c.getColumnIndexOrThrow("name")
+            while (c.moveToNext()) if (c.getString(name) == "weekly_hint") return@use true
+            false
+        }
+        if (!column) return false
+        if (DatabaseUtils.longForQuery(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='weekly_capability'", null) > 0L &&
+            DatabaseUtils.longForQuery(db, "SELECT count(*) FROM weekly_capability WHERE single=1", null) > 0L) return true
+        return DatabaseUtils.longForQuery(db, "SELECT EXISTS(SELECT 1 FROM ledger WHERE $HINT)", null) != 0L
+    }
+
+    internal fun confidenceLabel(known: Boolean, provisional: Boolean) = when {
+        !known -> ""
+        provisional -> " · provisória"
+        else -> " · calibrada"
     }
 
     private fun knownWeekly(cutoff: Long) =
@@ -540,7 +603,7 @@ object ActivityRows {
                 hasArchive = archive.isNotEmpty()
                 val data = SetOfRows(source, from, until, group, preview).checkedDay(a)
                 val counters = totals(a, data)
-                shares = available(a, data)
+                shares = if (data.confidence) counters?.displayShare?.isFinite() == true else available(a, data)
                 val manual = a.metric in 0..API_COST
                 val events = a.metric == EVENTS || (!manual && hasArchive && counters == null)
                 period = if (events) SetOfRows(archive, from, until, group, preview) else data
@@ -549,7 +612,9 @@ object ActivityRows {
                     manual -> a.metric
                     total == null -> -1
                     events -> EVENTS
-                    shares && total.pp.isFinite() -> WEEKLY
+                    // An explicitly provisional number is useful immediately. This
+                    // choice never feeds a prediction into the hourly meter bars.
+                    shares && (total.provisional || data.metered && total.pp.isFinite()) -> WEEKLY
                     total.usd.isFinite() -> API_COST
                     else -> total.metric(-1)
                 }
@@ -578,13 +643,14 @@ object ActivityRows {
 
         fun amount(r: Row?): Double = when {
             r == null || metric < 0 -> Double.NaN
-            metric == WEEKLY -> if (shares) r.pp else Double.NaN
+            metric == WEEKLY -> if (shares && period.metered) r.pp else Double.NaN
             metric == API_COST -> r.usd
             r.known[column()] == 0L -> Double.NaN
             else -> r.values[column()].toDouble()
         }
 
         fun value(a: Main, r: Row?, shortForm: Boolean): String = when {
+            metric == WEEKLY && r != null && r.confidence -> r.displayLabel(a)
             metric == WEEKLY && r?.waiting == true -> "Aguarda leitura"
             metric == WEEKLY && shares && r?.partialShare == true -> r.subtotalLabel(a)
             r == null || !amount(r).isFinite() -> "—"
@@ -594,7 +660,9 @@ object ActivityRows {
         }
 
         fun description(a: Main, r: Row?): String {
-            if (metric == WEEKLY && r != null && (r.waiting || shares && r.partialShare)) return "${value(a, r, false)} · $unit"
+            if (metric == WEEKLY && r != null && (r.confidence || r.waiting || shares && r.partialShare)) {
+                return "${value(a, r, false)} · $unit"
+            }
             if (!amount(r).isFinite()) return "Sem dados · $unit"
             return value(a, r, false).removeSuffix("*") + " $unit" + if (partial(r)) ", soma parcial" else ""
         }
@@ -648,7 +716,7 @@ object ActivityRows {
         } else {
             if (percent && !s.shares) {
                 list.addView(a.label("Ainda sem estimativas para este período.", 14, a.muted), -1, -2)
-            } else if (percent && !all.pp.isFinite() && !all.partialShare) list.addView(a.label("Estimativas parciais", 14, a.muted), -1, -2)
+            } else if (percent && !all.displayShare.isFinite()) list.addView(a.label("Estimativas parciais", 14, a.muted), -1, -2)
             if (s.metric == API_COST && !all.usd.isFinite()) list.addView(a.label("— Sem preço ou dados suficientes", 14, a.muted), -1, -2)
             if (s.partial(all)) list.addView(a.label("* Soma parcial", 14, a.muted), -1, -2)
             render(a, list, set, s, 0, list.childCount)
